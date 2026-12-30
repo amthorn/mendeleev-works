@@ -602,7 +602,7 @@ export const UPGRADES: UpgradeDef[] = [
     shortDesc: 'Expands municipal grid capacity (+40 MW per level) to power large multi-rig fleets.',
     effectSummary: (lvl) => `Grid Capacity: ${BASE_POWER_CAPACITY_MW + lvl * POWER_PER_GENERATOR_MW} MW`,
     maxLevel: 30,
-    keyElements: ['Si', 'Fe', 'Cu', 'Ag', 'Ti', 'U'],
+    keyElements: ['Si', 'Fe', 'Cu', 'Al', 'Ag', 'Ti', 'W', 'U'],
     getCost: (nextLevel): ResourceCost => {
       const cash = roundCleanCash(
         80 * Math.pow(1.36, nextLevel - 1) * getUpgradeLevelCostMultiplier(nextLevel, 30)
@@ -613,10 +613,16 @@ export const UPGRADES: UpgradeDef[] = [
       if (nextLevel <= 8) {
         return { cash, elements: { Si: 6 * (nextLevel - 2), Cu: 5 * (nextLevel - 2), Al: 5 * (nextLevel - 2) } };
       }
-      if (nextLevel <= 16) {
+      if (nextLevel <= 15) {
         return { cash, elements: { Ag: 3 * (nextLevel - 7), Ti: 4 * (nextLevel - 7), Si: 16 } };
       }
-      return { cash, elements: { U: 2 * (nextLevel - 15), Ti: 12, W: 8 } };
+      if (nextLevel <= 23) {
+        return {
+          cash,
+          elements: { Ti: 4 * (nextLevel - 13), W: 3 * (nextLevel - 14), Ag: 16 },
+        };
+      }
+      return { cash, elements: { U: 2 * (nextLevel - 23), Ti: 18, W: 14 } };
     },
   },
   {
