@@ -77,7 +77,7 @@ export function WorksTab({
   const [shopSection, setShopSection] = useState<'rigs' | 'utilities'>('rigs');
   const [shopFilter, setShopFilter] = useState<'all' | 'affordable' | SectorId>('all');
   const [fleetSectorFilter, setFleetSectorFilter] = useState<'all' | SectorId>('all');
-  const [expandedPickerRigId, setExpandedPickerRigId] = useState<string | null>(null);
+  const [openConfigRigs, setOpenConfigRigs] = useState<Record<string, boolean>>({});
   const [shopSelectedTarget, setShopSelectedTarget] = useState<Partial<Record<SiteId, string>>>({});
   const [collapsedSites, setCollapsedSites] = useState<Partial<Record<SiteId, boolean>>>(() => {
     try {
@@ -96,14 +96,23 @@ export function WorksTab({
     }
   };
 
+  const toggleRigConfigOpen = (rigId: string) => {
+    setOpenConfigRigs((prev) => ({ ...prev, [rigId]: !prev[rigId] }));
+  };
+
   const toggleSiteCollapsed = (siteId: SiteId) => {
     setCollapsedSites((prev) => {
       const nextCollapsed = !prev[siteId];
       const next = { ...prev, [siteId]: nextCollapsed };
       persistCollapsedSites(next);
-      if (nextCollapsed && expandedPickerRigId) {
-        const openRig = state.rigs.find((r) => r.id === expandedPickerRigId);
-        if (openRig?.siteId === siteId) setExpandedPickerRigId(null);
+      if (nextCollapsed) {
+        setOpenConfigRigs((cur) => {
+          const updated = { ...cur };
+          for (const r of state.rigs) {
+            if (r.siteId === siteId) delete updated[r.id];
+          }
+          return updated;
+        });
       }
       return next;
     });
@@ -168,7 +177,7 @@ export function WorksTab({
       persistCollapsedSites(next);
       return next;
     });
-    if (collapsed) setExpandedPickerRigId(null);
+    if (collapsed) setOpenConfigRigs({});
   };
 
   const visibleShopSites = shopFocus
@@ -584,7 +593,7 @@ export function WorksTab({
                 ? getElementMiningRatePerMin(state, rig.siteId, rig.level + 1, rig.targetSymbol)
                 : ratePerMin;
 
-              const pickerOpen = expandedPickerRigId === rig.id;
+              const configOpen = Boolean(openConfigRigs[rig.id]);
               const undiscoveredCompatible = compatible.filter(
                 (e) => !state.discovered.includes(e.symbol)
               ).length;
@@ -658,8 +667,8 @@ export function WorksTab({
                     </div>
                   </div>
 
-                  {/* Full-Width Currently Mining Bar (never clipped on narrow phone screens) */}
-                  <div className="mt-2.5 flex items-center justify-between gap-2 bg-[#e7e5d6] border-2 border-[#182028] px-2.5 py-1.5">
+                  {/* Full-Width Currently Mining Bar + Collapsible Mining Config Trigger */}
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 bg-[#e7e5d6] border-2 border-[#182028] px-2.5 py-1.5">
                     <button
                       onClick={() => onInspectElement(targetEl.symbol)}
                       className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
@@ -680,7 +689,9 @@ export function WorksTab({
                         </div>
                         <div className="text-sm text-[#506070]">
                           {isActivelyAutoSelling
-                            ? 'Auto-Selling'
+                            ? autoSellThreshold > 0
+                              ? `Auto-Sell (Keep ${autoSellThreshold})`
+                              : 'Auto-Selling'
                             : isAccumulatingForTarget
                             ? `Stocking (${targetOwned}/${autoSellThreshold})`
                             : 'Mining'}{' '}
@@ -690,200 +701,223 @@ export function WorksTab({
                     </button>
 
                     <button
-                      onClick={() => setExpandedPickerRigId(pickerOpen ? null : rig.id)}
+                      type="button"
+                      aria-expanded={configOpen}
+                      onClick={() => toggleRigConfigOpen(rig.id)}
                       className="retro-btn retro-btn-gold px-2.5 py-1.5 text-[8px] shrink-0"
                     >
-                      {pickerOpen ? 'DONE ▲' : 'CHANGE ▾'}
-                      {!pickerOpen && undiscoveredCompatible > 0 && (
+                      {configOpen ? 'MINING CONFIG ▲' : 'MINING CONFIG ▾'}
+                      {!configOpen && undiscoveredCompatible > 0 && (
                         <span className="ml-0.5 text-[#cc2936]">★</span>
                       )}
                     </button>
                   </div>
 
-                  {/* Inline Target Element Picker */}
-                  {pickerOpen && (
-                    <div className="mt-2.5 retro-screen p-2.5">
-                      <div className="flex items-center justify-between mb-2 gap-2">
-                        <span className="font-pixel text-[8px] text-[#ffe066]">
-                          PICK ELEMENT TO MINE (LIVE RATE):
+                  {/* Collapsible Mining Config Panel (Element Selector + Auto-Sell Controls) */}
+                  {configOpen && (
+                    <div className="mt-2 p-2.5 bg-[#dcd8c6] border-2 border-[#182028] space-y-2.5">
+                      <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#182028]/25">
+                        <span className="font-pixel text-[8px] text-[#182028]">
+                          MINING CONFIG
                         </span>
-                        <span className="text-sm text-[#a8c0d8] shrink-0">
-                          {compatible.length} compatible
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        {compatible.map((el) => {
-                          const meta = CATEGORY_META[el.category];
-                          const isSelected = rig.targetSymbol === el.symbol;
-                          const isCollected = state.discovered.includes(el.symbol);
-                          const qty = state.inventory[el.symbol] ?? 0;
-                          const elCycle = getRigCycleSecForElement(
-                            state,
-                            rig.siteId,
-                            rig.level,
-                            el.symbol
-                          );
-                          const elRate = getElementMiningRatePerMin(
-                            state,
-                            rig.siteId,
-                            rig.level,
-                            el.symbol
-                          );
-
-                          return (
-                            <button
-                              key={el.symbol}
-                              onClick={() => {
-                                onSelectRigTarget(rig.id, el.symbol);
-                                setExpandedPickerRigId(null);
-                              }}
-                              style={{
-                                backgroundColor: isSelected ? meta.border : meta.bg,
-                                borderColor: isSelected ? '#ffffff' : meta.border,
-                                color: isSelected ? '#182028' : meta.text,
-                              }}
-                              className="p-2 border-2 text-left cursor-pointer transition-transform active:scale-95 flex flex-col justify-between"
-                            >
-                              <div className="flex items-center justify-between gap-1">
-                                <span className="font-pixel text-[9px]">
-                                  {isSelected ? '▶' : ''}
-                                  {el.symbol}
-                                </span>
-                                {!isCollected ? (
-                                  <span className="font-pixel text-[7px] px-1 bg-[#cc2936] text-white">
-                                    NEW
-                                  </span>
-                                ) : (
-                                  <ElementVialIcon collected className="w-3.5 h-3.5" />
-                                )}
-                              </div>
-                              <div className="text-sm leading-tight truncate mt-0.5 font-bold">
-                                {el.name}
-                              </div>
-                              <div className="flex items-center justify-between text-xs leading-tight mt-0.5 opacity-95">
-                                <span>
-                                  {formatRate(elRate)} ({elCycle.toFixed(1)}s)
-                                </span>
-                                <span>x{qty}</span>
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Per-Rig Opt-In Auto-Sell Toggle & Target Threshold Strip */}
-                  <div
-                    className={`mt-2 px-2.5 py-2 border-2 border-[#182028] space-y-2 ${
-                      isActivelyAutoSelling
-                        ? 'bg-[#fff5cc]'
-                        : isAccumulatingForTarget
-                        ? 'bg-[#e6f2ff]'
-                        : 'bg-[#f2f0e4]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0 leading-tight">
-                        <div
-                          className={`font-pixel text-[7px] ${
-                            isActivelyAutoSelling
-                              ? 'text-[#7a4b00]'
-                              : isAccumulatingForTarget
-                              ? 'text-[#1b4e8a]'
-                              : 'text-[#506070]'
-                          }`}
+                        <button
+                          type="button"
+                          onClick={() => toggleRigConfigOpen(rig.id)}
+                          className="font-pixel text-[7px] text-[#2968b8] underline cursor-pointer"
                         >
-                          {isActivelyAutoSelling
-                            ? autoSellThreshold > 0
-                              ? `$ AUTO-SELL ACTIVE (KEEP ${autoSellThreshold})`
-                              : '$ AUTO-SELL ACTIVE'
-                            : isAccumulatingForTarget
-                            ? `⏳ STOCKING TO ${autoSellThreshold} (${targetOwned}/${autoSellThreshold})`
-                            : 'AUTO-SELL HARVEST'}
-                        </div>
-                        <div className="text-sm text-[#182028]">
-                          {isActivelyAutoSelling ? (
-                            <>
-                              Sells {targetEl.symbol} at{' '}
-                              <strong className="text-[#99610b]">{formatCash(unitPrice)}</strong>/ea
-                              (~{formatCash(estCashPerMin)}/m)
-                            </>
-                          ) : isAccumulatingForTarget ? (
-                            <>
-                              Need <strong>{autoSellThreshold - targetOwned}</strong> more{' '}
-                              {targetEl.symbol}, then sells at{' '}
-                              <strong className="text-[#99610b]">{formatCash(unitPrice)}</strong>/ea
-                            </>
-                          ) : (
-                            <>
-                              Storing {targetEl.symbol} • Market:{' '}
-                              <strong className="text-[#506070]">{formatCash(unitPrice)}</strong>/ea
-                            </>
-                          )}
-                        </div>
+                          COLLAPSE ▲
+                        </button>
                       </div>
 
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={autoSellOn}
-                        onClick={() => onToggleRigAutoSell(rig.id)}
-                        className={`retro-btn px-2.5 py-1.5 text-[8px] shrink-0 ${
-                          autoSellOn ? 'retro-btn-gold' : 'retro-btn-cream'
-                        }`}
-                      >
-                        {autoSellOn ? 'AUTO-SELL: ON' : 'AUTO-SELL: OFF'}
-                      </button>
-                    </div>
+                      {/* Target Element Selector */}
+                      <div className="retro-screen p-2.5">
+                        <div className="flex items-center justify-between mb-2 gap-2">
+                          <span className="font-pixel text-[8px] text-[#ffe066]">
+                            PICK ELEMENT TO MINE (LIVE RATE):
+                          </span>
+                          <span className="text-sm text-[#a8c0d8] shrink-0">
+                            {compatible.length} compatible
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {compatible.map((el) => {
+                            const meta = CATEGORY_META[el.category];
+                            const isSelected = rig.targetSymbol === el.symbol;
+                            const isCollected = state.discovered.includes(el.symbol);
+                            const qty = state.inventory[el.symbol] ?? 0;
+                            const elCycle = getRigCycleSecForElement(
+                              state,
+                              rig.siteId,
+                              rig.level,
+                              el.symbol
+                            );
+                            const elRate = getElementMiningRatePerMin(
+                              state,
+                              rig.siteId,
+                              rig.level,
+                              el.symbol
+                            );
 
-                    {autoSellOn && (
-                      <div className="pt-1.5 border-t border-[#182028]/25 flex flex-wrap items-center justify-between gap-1.5">
-                        <span className="font-pixel text-[7px] text-[#182028]">
-                          SELL ABOVE STOCK:
-                        </span>
-                        <div className="flex flex-wrap items-center gap-1">
-                          {AUTO_SELL_PRESETS.map((preset) => {
-                            const active = autoSellThreshold === preset;
                             return (
                               <button
-                                key={preset}
-                                type="button"
-                                onClick={() => onSetRigAutoSellThreshold(rig.id, preset)}
-                                className={`px-1.5 py-0.5 border-2 border-[#182028] font-pixel text-[7px] cursor-pointer ${
-                                  active
-                                    ? 'bg-[#2968b8] text-white'
-                                    : 'bg-[#f8f7ee] text-[#182028]'
-                                }`}
+                                key={el.symbol}
+                                onClick={() => onSelectRigTarget(rig.id, el.symbol)}
+                                style={{
+                                  backgroundColor: isSelected ? meta.border : meta.bg,
+                                  borderColor: isSelected ? '#ffffff' : meta.border,
+                                  color: isSelected ? '#182028' : meta.text,
+                                }}
+                                className="p-2 border-2 text-left cursor-pointer transition-transform active:scale-95 flex flex-col justify-between"
                               >
-                                {preset === 0 ? '0 (ALL)' : preset}
+                                <div className="flex items-center justify-between gap-1">
+                                  <span className="font-pixel text-[9px]">
+                                    {isSelected ? '▶' : ''}
+                                    {el.symbol}
+                                  </span>
+                                  {!isCollected ? (
+                                    <span className="font-pixel text-[7px] px-1 bg-[#cc2936] text-white">
+                                      NEW
+                                    </span>
+                                  ) : (
+                                    <ElementVialIcon collected className="w-3.5 h-3.5" />
+                                  )}
+                                </div>
+                                <div className="text-sm leading-tight truncate mt-0.5 font-bold">
+                                  {el.name}
+                                </div>
+                                <div className="flex items-center justify-between text-xs leading-tight mt-0.5 opacity-95">
+                                  <span>
+                                    {formatRate(elRate)} ({elCycle.toFixed(1)}s)
+                                  </span>
+                                  <span>x{qty}</span>
+                                </div>
                               </button>
                             );
                           })}
-                          <input
-                            type="number"
-                            min={0}
-                            max={999999}
-                            inputMode="numeric"
-                            aria-label={`Auto-sell stockpile target for ${site.name} #${rig.rigNumber}`}
-                            value={autoSellThreshold}
-                            onChange={(e) => {
-                              const raw = e.target.value;
-                              if (raw === '') {
-                                onSetRigAutoSellThreshold(rig.id, 0);
-                                return;
-                              }
-                              const parsed = Number.parseInt(raw, 10);
-                              if (!Number.isNaN(parsed)) {
-                                onSetRigAutoSellThreshold(rig.id, parsed);
-                              }
-                            }}
-                            className="w-16 px-1.5 py-0.5 bg-white border-2 border-[#182028] font-mono text-sm font-bold text-[#182028] text-right"
-                          />
                         </div>
                       </div>
-                    )}
-                  </div>
+
+                      {/* Per-Rig Auto-Sell Toggle & Target Threshold Strip */}
+                      <div
+                        className={`px-2.5 py-2 border-2 border-[#182028] space-y-2 ${
+                          isActivelyAutoSelling
+                            ? 'bg-[#fff5cc]'
+                            : isAccumulatingForTarget
+                            ? 'bg-[#e6f2ff]'
+                            : 'bg-[#f2f0e4]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0 leading-tight">
+                            <div
+                              className={`font-pixel text-[7px] ${
+                                isActivelyAutoSelling
+                                  ? 'text-[#7a4b00]'
+                                  : isAccumulatingForTarget
+                                  ? 'text-[#1b4e8a]'
+                                  : 'text-[#506070]'
+                              }`}
+                            >
+                              {isActivelyAutoSelling
+                                ? autoSellThreshold > 0
+                                  ? `$ AUTO-SELL ACTIVE (KEEP ${autoSellThreshold})`
+                                  : '$ AUTO-SELL ACTIVE'
+                                : isAccumulatingForTarget
+                                ? `⏳ STOCKING TO ${autoSellThreshold} (${targetOwned}/${autoSellThreshold})`
+                                : 'AUTO-SELL HARVEST'}
+                            </div>
+                            <div className="text-sm text-[#182028]">
+                              {isActivelyAutoSelling ? (
+                                <>
+                                  Sells {targetEl.symbol} at{' '}
+                                  <strong className="text-[#99610b]">
+                                    {formatCash(unitPrice)}
+                                  </strong>
+                                  /ea (~{formatCash(estCashPerMin)}/m)
+                                </>
+                              ) : isAccumulatingForTarget ? (
+                                <>
+                                  Need <strong>{autoSellThreshold - targetOwned}</strong> more{' '}
+                                  {targetEl.symbol}, then sells at{' '}
+                                  <strong className="text-[#99610b]">
+                                    {formatCash(unitPrice)}
+                                  </strong>
+                                  /ea
+                                </>
+                              ) : (
+                                <>
+                                  Storing {targetEl.symbol} • Market:{' '}
+                                  <strong className="text-[#506070]">
+                                    {formatCash(unitPrice)}
+                                  </strong>
+                                  /ea
+                                </>
+                              )}
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={autoSellOn}
+                            onClick={() => onToggleRigAutoSell(rig.id)}
+                            className={`retro-btn px-2.5 py-1.5 text-[8px] shrink-0 ${
+                              autoSellOn ? 'retro-btn-gold' : 'retro-btn-cream'
+                            }`}
+                          >
+                            {autoSellOn ? 'AUTO-SELL: ON' : 'AUTO-SELL: OFF'}
+                          </button>
+                        </div>
+
+                        {autoSellOn && (
+                          <div className="pt-1.5 border-t border-[#182028]/25 flex flex-wrap items-center justify-between gap-1.5">
+                            <span className="font-pixel text-[7px] text-[#182028]">
+                              SELL ABOVE STOCK:
+                            </span>
+                            <div className="flex flex-wrap items-center gap-1">
+                              {AUTO_SELL_PRESETS.map((preset) => {
+                                const active = autoSellThreshold === preset;
+                                return (
+                                  <button
+                                    key={preset}
+                                    type="button"
+                                    onClick={() => onSetRigAutoSellThreshold(rig.id, preset)}
+                                    className={`px-1.5 py-0.5 border-2 border-[#182028] font-pixel text-[7px] cursor-pointer ${
+                                      active
+                                        ? 'bg-[#2968b8] text-white'
+                                        : 'bg-[#f8f7ee] text-[#182028]'
+                                    }`}
+                                  >
+                                    {preset === 0 ? '0 (ALL)' : preset}
+                                  </button>
+                                );
+                              })}
+                              <input
+                                type="number"
+                                min={0}
+                                max={999999}
+                                inputMode="numeric"
+                                aria-label={`Auto-sell stockpile target for ${site.name} #${rig.rigNumber}`}
+                                value={autoSellThreshold}
+                                onChange={(e) => {
+                                  const raw = e.target.value;
+                                  if (raw === '') {
+                                    onSetRigAutoSellThreshold(rig.id, 0);
+                                    return;
+                                  }
+                                  const parsed = Number.parseInt(raw, 10);
+                                  if (!Number.isNaN(parsed)) {
+                                    onSetRigAutoSellThreshold(rig.id, parsed);
+                                  }
+                                }}
+                                className="w-16 px-1.5 py-0.5 bg-white border-2 border-[#182028] font-mono text-sm font-bold text-[#182028] text-right"
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Animated Extraction Gauge */}
                   <div className="mt-2.5">
