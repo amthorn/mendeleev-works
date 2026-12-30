@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CompletionCelebration } from './components/CompletionCelebration';
 import { ElementModal } from './components/ElementModal';
 import { MarketTab } from './components/MarketTab';
@@ -75,6 +75,19 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
+type TabScrollMode = 'restore' | 'top' | 'focus';
+
+const TabPane = memo(
+  function TabPane({ active, children }: { active: boolean; children: React.ReactNode }) {
+    return (
+      <div className={active ? undefined : 'hidden'} aria-hidden={!active}>
+        {children}
+      </div>
+    );
+  },
+  (prev, next) => !prev.active && !next.active
+);
+
 export function App() {
   const initialLoadRef = useRef<{ state: GameState; offlineReport: OfflineReport | null } | null>(
     null
@@ -88,6 +101,8 @@ export function App() {
     initialLoadRef.current.offlineReport
   );
   const [activeTab, setActiveTab] = useState<TabId>('rigs');
+  const [visitedTabs, setVisitedTabs] = useState<Partial<Record<TabId, true>>>({ rigs: true });
+  const [saveResetNonce, setSaveResetNonce] = useState<number>(0);
   const [townSectionFocus, setTownSectionFocus] = useState<{
     section: 'skyline' | 'foundry';
     nonce: number;
@@ -109,10 +124,51 @@ export function App() {
   stateRef.current = state;
   const activeTabRef = useRef<TabId>(activeTab);
   activeTabRef.current = activeTab;
+  const lastWorksModeRef = useRef<'rigs' | 'shop'>('rigs');
+  if (activeTab === 'rigs' || activeTab === 'shop') {
+    lastWorksModeRef.current = activeTab;
+  }
+  const scrollPositionsRef = useRef<Partial<Record<TabId, number>>>({});
+  const pendingScrollModeRef = useRef<TabScrollMode | null>(null);
   const prevOverheatedRef = useRef<boolean>(initialLoadRef.current.state.acceleratorOverheated);
   const prevPowerOverloadRef = useRef<boolean>(
     getUsedPowerMW(initialLoadRef.current.state) > getMaxPowerMW(initialLoadRef.current.state)
   );
+
+  const switchTab = useCallback((nextTab: TabId, scrollMode: TabScrollMode = 'restore') => {
+    const prevTab = activeTabRef.current;
+    if (nextTab === prevTab) {
+      if (scrollMode === 'top') {
+        scrollPositionsRef.current[nextTab] = 0;
+        window.scrollTo(0, 0);
+      }
+      return;
+    }
+    scrollPositionsRef.current[prevTab] = window.scrollY;
+    pendingScrollModeRef.current = scrollMode;
+    setVisitedTabs((prev) => (prev[nextTab] ? prev : { ...prev, [nextTab]: true }));
+    setActiveTab(nextTab);
+  }, []);
+
+  useLayoutEffect(() => {
+    const mode = pendingScrollModeRef.current;
+    pendingScrollModeRef.current = null;
+    if (mode === null || mode === 'focus') return;
+
+    const targetY = mode === 'top' ? 0 : (scrollPositionsRef.current[activeTab] ?? 0);
+    window.scrollTo(0, targetY);
+
+    // Defensive fallback in case mobile Safari clamps scroll before layout finishes settling
+    const appliedY = window.scrollY;
+    if (Math.abs(appliedY - targetY) > 2) {
+      const rafId = window.requestAnimationFrame(() => {
+        if (window.scrollY === appliedY) {
+          window.scrollTo(0, targetY);
+        }
+      });
+      return () => window.cancelAnimationFrame(rafId);
+    }
+  }, [activeTab]);
 
   // Initialize Cloud Logging telemetry client, session_start log, and 60s progression heartbeat
   useEffect(() => {
@@ -658,9 +714,12 @@ export function App() {
     setState(fresh);
     saveGameState(fresh);
     setOfflineReport(null);
-    setActiveTab('rigs');
+    scrollPositionsRef.current = {};
+    setVisitedTabs({ rigs: true });
+    setSaveResetNonce((n) => n + 1);
+    switchTab('rigs', 'top');
     retroAudio.playTap();
-  }, []);
+  }, [switchTab]);
 
   const handleInstallPwa = useCallback(async () => {
     if (!installPrompt) return;
@@ -672,21 +731,27 @@ export function App() {
     }
   }, [installPrompt]);
 
-  const handleJumpToBuyRig = useCallback((siteId: SiteId, symbol: string) => {
-    telemetry.logUserAction('jump_to_buy_rig', { siteId, symbol }, stateRef.current);
-    setInspectedSymbol(null);
-    setShopFocus({ siteId, symbol, nonce: Date.now() });
-    setActiveTab('shop');
-    retroAudio.playTap();
-  }, []);
+  const handleJumpToBuyRig = useCallback(
+    (siteId: SiteId, symbol: string) => {
+      telemetry.logUserAction('jump_to_buy_rig', { siteId, symbol }, stateRef.current);
+      setInspectedSymbol(null);
+      setShopFocus({ siteId, symbol, nonce: Date.now() });
+      switchTab('shop', 'focus');
+      retroAudio.playTap();
+    },
+    [switchTab]
+  );
 
-  const handleJumpToOwnedRig = useCallback((rigId: string, siteId: SiteId) => {
-    telemetry.logUserAction('jump_to_owned_rig', { siteId }, stateRef.current);
-    setInspectedSymbol(null);
-    setRigFocus({ rigId, siteId, nonce: Date.now() });
-    setActiveTab('rigs');
-    retroAudio.playTap();
-  }, []);
+  const handleJumpToOwnedRig = useCallback(
+    (rigId: string, siteId: SiteId) => {
+      telemetry.logUserAction('jump_to_owned_rig', { siteId }, stateRef.current);
+      setInspectedSymbol(null);
+      setRigFocus({ rigId, siteId, nonce: Date.now() });
+      switchTab('rigs', 'focus');
+      retroAudio.playTap();
+    },
+    [switchTab]
+  );
 
   const handleClearShopFocus = useCallback(() => {
     setShopFocus(null);
@@ -701,19 +766,22 @@ export function App() {
     setInspectedSymbol(symbol);
   }, []);
 
-  const handleInspectRequirement = useCallback((symbol: string) => {
-    telemetry.logUserAction('inspect_requirement', { symbol }, stateRef.current);
-    setActiveTab('table');
-    setInspectedSymbol(symbol);
-    retroAudio.playTap();
-  }, []);
+  const handleInspectRequirement = useCallback(
+    (symbol: string) => {
+      telemetry.logUserAction('inspect_requirement', { symbol }, stateRef.current);
+      switchTab('table', 'restore');
+      setInspectedSymbol(symbol);
+      retroAudio.playTap();
+    },
+    [switchTab]
+  );
 
   const handleGoToFoundry = useCallback(() => {
     telemetry.logUserAction('jump_to_foundry', undefined, stateRef.current);
     setTownSectionFocus({ section: 'foundry', nonce: Date.now() });
-    setActiveTab('town');
+    switchTab('town', 'top');
     retroAudio.playTap();
-  }, []);
+  }, [switchTab]);
 
   const handleCraftCompound = useCallback(
     (compoundId: CompoundId, qty: number) => {
@@ -1008,7 +1076,13 @@ export function App() {
             </div>
 
             <button
-              onClick={() => setActiveTab('table')}
+              onClick={() => {
+                if (activeTab !== 'table') {
+                  telemetry.logUserAction('tab_switch', { from: activeTab, to: 'table' }, stateRef.current);
+                }
+                switchTab('table', 'restore');
+                retroAudio.playTap();
+              }}
               title={
                 allElementsCollected
                   ? 'All 118 Elements Collected!'
@@ -1090,22 +1164,23 @@ export function App() {
           </div>
         )}
 
-        {(activeTab === 'rigs' || activeTab === 'shop') && (
+        <TabPane active={activeTab === 'rigs' || activeTab === 'shop'}>
           <WorksTab
-            mode={activeTab}
+            key={`works-${saveResetNonce}`}
+            mode={activeTab === 'rigs' || activeTab === 'shop' ? activeTab : lastWorksModeRef.current}
             state={state}
             shopFocus={shopFocus}
             rigFocus={rigFocus}
             onClearShopFocus={handleClearShopFocus}
             onClearRigFocus={handleClearRigFocus}
-            onGoToShop={() => {
+            onGoToShop={(initialSection) => {
               telemetry.logUserAction('tab_switch', { from: activeTab, to: 'shop' }, stateRef.current);
-              setActiveTab('shop');
+              switchTab('shop', initialSection === 'utilities' ? 'top' : 'restore');
               retroAudio.playTap();
             }}
             onGoToRigs={() => {
               telemetry.logUserAction('tab_switch', { from: activeTab, to: 'rigs' }, stateRef.current);
-              setActiveTab('rigs');
+              switchTab('rigs', 'restore');
             }}
             onGoToFoundry={handleGoToFoundry}
             onBoostRig={handleBoostRig}
@@ -1119,49 +1194,65 @@ export function App() {
             onInspectElement={handleInspectElement}
             onInspectRequirement={handleInspectRequirement}
           />
+        </TabPane>
+
+        {visitedTabs.town && (
+          <TabPane active={activeTab === 'town'}>
+            <TownTab
+              key={`town-${saveResetNonce}`}
+              state={state}
+              sectionFocus={townSectionFocus}
+              onCraftCompound={handleCraftCompound}
+              onSellCompound={handleSellCompound}
+              onBuildLandmark={handleBuildLandmark}
+              onInspectRequirement={handleInspectRequirement}
+              onGoToRigs={() => {
+                telemetry.logUserAction('tab_switch', { from: 'town', to: 'rigs' }, stateRef.current);
+                switchTab('rigs', 'restore');
+                retroAudio.playTap();
+              }}
+            />
+          </TabPane>
         )}
 
-        {activeTab === 'town' && (
-          <TownTab
-            state={state}
-            sectionFocus={townSectionFocus}
-            onCraftCompound={handleCraftCompound}
-            onSellCompound={handleSellCompound}
-            onBuildLandmark={handleBuildLandmark}
-            onInspectRequirement={handleInspectRequirement}
-            onGoToRigs={() => {
-              telemetry.logUserAction('tab_switch', { from: 'town', to: 'rigs' }, stateRef.current);
-              setActiveTab('rigs');
-              retroAudio.playTap();
-            }}
-          />
+        {visitedTabs.table && (
+          <TabPane active={activeTab === 'table'}>
+            <PeriodicTableTab
+              key={`table-${saveResetNonce}`}
+              state={state}
+              isActive={activeTab === 'table'}
+              onInspectElement={handleInspectElement}
+            />
+          </TabPane>
         )}
 
-        {activeTab === 'table' && (
-          <PeriodicTableTab state={state} onInspectElement={handleInspectElement} />
+        {visitedTabs.market && (
+          <TabPane active={activeTab === 'market'}>
+            <MarketTab
+              key={`market-${saveResetNonce}`}
+              state={state}
+              nowMs={nowMs}
+              onSell={handleSellElement}
+              onCompleteContract={handleCompleteContract}
+              onInspectElement={handleInspectElement}
+              onInspectRequirement={handleInspectRequirement}
+            />
+          </TabPane>
         )}
 
-        {activeTab === 'market' && (
-          <MarketTab
-            state={state}
-            nowMs={nowMs}
-            onSell={handleSellElement}
-            onCompleteContract={handleCompleteContract}
-            onInspectElement={handleInspectElement}
-            onInspectRequirement={handleInspectRequirement}
-          />
-        )}
-
-        {activeTab === 'menu' && (
-          <MenuTab
-            state={state}
-            canInstallPwa={Boolean(installPrompt)}
-            onInstallPwa={handleInstallPwa}
-            onToggleSound={handleToggleSound}
-            onToggleScanlines={handleToggleScanlines}
-            onImportSave={handleImportSave}
-            onResetSave={handleResetSave}
-          />
+        {visitedTabs.menu && (
+          <TabPane active={activeTab === 'menu'}>
+            <MenuTab
+              key={`menu-${saveResetNonce}`}
+              state={state}
+              canInstallPwa={Boolean(installPrompt)}
+              onInstallPwa={handleInstallPwa}
+              onToggleSound={handleToggleSound}
+              onToggleScanlines={handleToggleScanlines}
+              onImportSave={handleImportSave}
+              onResetSave={handleResetSave}
+            />
+          </TabPane>
         )}
       </main>
 
@@ -1179,7 +1270,7 @@ export function App() {
                   }
                   if (tab.id === 'shop') setShopFocus(null);
                   if (tab.id === 'rigs') setRigFocus(null);
-                  setActiveTab(tab.id);
+                  switchTab(tab.id, 'restore');
                   retroAudio.playTap();
                 }}
                 aria-current={active ? 'page' : undefined}
