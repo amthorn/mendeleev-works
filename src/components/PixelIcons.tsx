@@ -81,110 +81,65 @@ export function SoundIcon({ enabled, className = 'w-4 h-4' }: IconProps & { enab
   );
 }
 
-/* ==================== BOTTOM FOLDER-TAB PIXEL ICONS (16x16) ==================== */
+/* ==================== BOTTOM FOLDER-TAB PIXEL ICONS (32x32) ==================== */
 
-export function TabRigsIcon({ className = 'w-5 h-5' }: IconProps) {
+const TAB_ICON_COLS = 6;
+const TAB_SHEET_URL = '/sprites/tab-icons.png?v=px1';
+
+function TabSprite({ col, className }: { col: number; className: string }) {
   return (
-    <svg viewBox="0 0 16 16" shapeRendering="crispEdges" className={className} aria-hidden="true">
-      {/* Pickaxe / Mining Rig Icon */}
-      <rect x="3" y="1" width="8" height="3" fill="#182028" />
-      <rect x="9" y="2" width="5" height="4" fill="#182028" />
-      <rect x="11" y="5" width="4" height="5" fill="#182028" />
-      <rect x="4" y="2" width="6" height="2" fill="#9fb2c7" />
-      <rect x="9" y="3" width="4" height="2" fill="#dce8f5" />
-      <rect x="12" y="5" width="2" height="4" fill="#9fb2c7" />
-      {/* Wooden handle */}
-      <rect x="8" y="5" width="3" height="3" fill="#182028" />
-      <rect x="6" y="7" width="3" height="3" fill="#182028" />
-      <rect x="4" y="9" width="3" height="3" fill="#182028" />
-      <rect x="2" y="11" width="3" height="3" fill="#182028" />
-      <rect x="9" y="5" width="2" height="2" fill="#d99638" />
-      <rect x="7" y="7" width="2" height="2" fill="#b87422" />
-      <rect x="5" y="9" width="2" height="2" fill="#d99638" />
-      <rect x="3" y="11" width="2" height="2" fill="#b87422" />
-    </svg>
+    <span
+      className={`relative inline-block overflow-hidden select-none align-middle ${className}`}
+      aria-hidden="true"
+    >
+      <img
+        src={TAB_SHEET_URL}
+        alt=""
+        draggable={false}
+        style={{
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          width: `${TAB_ICON_COLS * 100}%`,
+          height: '100%',
+          maxWidth: 'none',
+          display: 'block',
+          imageRendering: 'pixelated',
+          transform: `translateX(${-(col * 100) / TAB_ICON_COLS}%)`,
+        }}
+      />
+    </span>
   );
 }
 
-export function TabShopIcon({ className = 'w-5 h-5' }: IconProps) {
-  return (
-    <svg viewBox="0 0 16 16" shapeRendering="crispEdges" className={className} aria-hidden="true">
-      {/* Municipal Rig Shop / Awning Storefront Icon */}
-      <rect x="1" y="2" width="14" height="5" fill="#182028" />
-      <rect x="2" y="3" width="3" height="3" fill="#cc2936" />
-      <rect x="5" y="3" width="3" height="3" fill="#f8f7ee" />
-      <rect x="8" y="3" width="3" height="3" fill="#cc2936" />
-      <rect x="11" y="3" width="3" height="3" fill="#f8f7ee" />
-      <rect x="2" y="7" width="12" height="8" fill="#182028" />
-      <rect x="3" y="8" width="10" height="6" fill="#d99a3e" />
-      <rect x="4" y="9" width="4" height="3" fill="#82d9ff" />
-      <rect x="9" y="9" width="3" height="5" fill="#5e401c" />
-    </svg>
-  );
+/** 32x32 Pixel-Art Industrial Mining Pickaxe */
+export function TabRigsIcon({ className = 'w-6 h-6' }: IconProps) {
+  return <TabSprite col={0} className={className} />;
 }
 
-export function TabTownIcon({ className = 'w-5 h-5' }: IconProps) {
-  return (
-    <svg viewBox="0 0 16 16" shapeRendering="crispEdges" className={className} aria-hidden="true">
-      {/* Town Hall Cupola & Foundry Chimney Icon */}
-      <rect x="7" y="1" width="2" height="2" fill="#ffe066" />
-      <rect x="5" y="3" width="6" height="3" fill="#182028" />
-      <rect x="6" y="4" width="4" height="2" fill="#e5ac24" />
-      <rect x="2" y="6" width="12" height="9" fill="#182028" />
-      <rect x="3" y="7" width="10" height="7" fill="#b86253" />
-      <rect x="4" y="8" width="2" height="2" fill="#ffe066" />
-      <rect x="10" y="8" width="2" height="2" fill="#5ce6ff" />
-      <rect x="7" y="10" width="2" height="4" fill="#3a2518" />
-      <rect x="1" y="14" width="14" height="1" fill="#506275" />
-    </svg>
-  );
+/** 32x32 Pixel-Art Municipal Supply Shopfront */
+export function TabShopIcon({ className = 'w-6 h-6' }: IconProps) {
+  return <TabSprite col={1} className={className} />;
 }
 
-export function TabTableIcon({ className = 'w-5 h-5' }: IconProps) {
-  return (
-    <svg viewBox="0 0 16 16" shapeRendering="crispEdges" className={className} aria-hidden="true">
-      {/* Periodic Table Mini Grid Icon */}
-      <rect x="1" y="2" width="14" height="12" fill="#182028" />
-      <rect x="2" y="3" width="3" height="3" fill="#e85d5d" />
-      <rect x="11" y="3" width="3" height="3" fill="#a97dff" />
-      <rect x="2" y="7" width="3" height="2" fill="#e89b48" />
-      <rect x="5" y="7" width="3" height="2" fill="#d9b44a" />
-      <rect x="8" y="7" width="3" height="2" fill="#4ec99e" />
-      <rect x="11" y="7" width="3" height="2" fill="#5c9eff" />
-      <rect x="2" y="10" width="3" height="3" fill="#3ec7db" />
-      <rect x="5" y="10" width="3" height="3" fill="#d9b44a" />
-      <rect x="8" y="10" width="3" height="3" fill="#5cd66c" />
-      <rect x="11" y="10" width="3" height="3" fill="#e574d8" />
-    </svg>
-  );
+/** 32x32 Pixel-Art Town Clocktower & Foundry Skyline */
+export function TabTownIcon({ className = 'w-6 h-6' }: IconProps) {
+  return <TabSprite col={2} className={className} />;
 }
 
-export function TabMarketIcon({ className = 'w-5 h-5' }: IconProps) {
-  return (
-    <svg viewBox="0 0 16 16" shapeRendering="crispEdges" className={className} aria-hidden="true">
-      {/* Ticker Chart & Coin Icon */}
-      <rect x="1" y="2" width="14" height="12" fill="#182028" />
-      <rect x="2" y="3" width="12" height="10" fill="#182330" />
-      <rect x="3" y="9" width="2" height="3" fill="#e85d5d" />
-      <rect x="6" y="7" width="2" height="5" fill="#ffe066" />
-      <rect x="9" y="5" width="2" height="7" fill="#38c958" />
-      <rect x="12" y="4" width="2" height="8" fill="#62f598" />
-    </svg>
-  );
+/** 32x32 Pixel-Art Stepped Periodic Table Grid */
+export function TabTableIcon({ className = 'w-6 h-6' }: IconProps) {
+  return <TabSprite col={3} className={className} />;
 }
 
-export function TabMenuIcon({ className = 'w-5 h-5' }: IconProps) {
-  return (
-    <svg viewBox="0 0 16 16" shapeRendering="crispEdges" className={className} aria-hidden="true">
-      {/* Municipal Ledger / Clipboard Icon */}
-      <rect x="3" y="1" width="10" height="14" fill="#182028" />
-      <rect x="5" y="1" width="6" height="3" fill="#e5ac24" />
-      <rect x="4" y="3" width="8" height="11" fill="#f8f7ee" />
-      <rect x="5" y="5" width="6" height="1" fill="#2968b8" />
-      <rect x="5" y="8" width="6" height="1" fill="#506070" />
-      <rect x="5" y="11" width="4" height="1" fill="#506070" />
-    </svg>
-  );
+/** 32x32 Pixel-Art Brass Ticker-Tape Market Monitor */
+export function TabMarketIcon({ className = 'w-6 h-6' }: IconProps) {
+  return <TabSprite col={4} className={className} />;
+}
+
+/** 32x32 Pixel-Art Municipal Ledger Clipboard & Settings Gear */
+export function TabMenuIcon({ className = 'w-6 h-6' }: IconProps) {
+  return <TabSprite col={5} className={className} />;
 }
 
 /**
