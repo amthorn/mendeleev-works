@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mendeleev-works-v34';
+const CACHE_NAME = 'mendeleev-works-v35';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -7,6 +7,8 @@ const APP_SHELL = [
   '/icon-192.png?v=64bit',
   '/icon-512.png?v=64bit',
   '/favicon-64.png?v=64bit',
+  '/sprites/rigs-sheet.png?v=px2',
+  '/sprites/elements-sheet.png?v=px2',
 ];
 
 self.addEventListener('install', (event) => {
