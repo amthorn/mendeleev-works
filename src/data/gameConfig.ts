@@ -774,11 +774,11 @@ export const UPGRADES: UpgradeDef[] = [
   {
     id: 'cryo',
     name: 'Cryo-Cooling Loops',
-    shortDesc: 'He & N chillers prevent Accelerator overheat & boost gas/accelerator output.',
+    shortDesc: 'He & N chillers prevent early Accelerator overheat (+2.4/s cool) & boost gas/accel output.',
     effectSummary: (lvl) =>
       lvl === 0
         ? 'No Cryo Loop (Accelerators will overheat!)'
-        : `Cooling Tier ${lvl} • +${lvl * 20}% Gas & Accelerator Output`,
+        : `-${(lvl * 2.4).toFixed(1)}/s Heat • +${lvl * 20}% Gas & Accel Output`,
     maxLevel: 6,
     keyElements: ['He', 'N', 'Ar'],
     getCost: (nextLevel): ResourceCost => {
@@ -791,6 +791,79 @@ export const UPGRADES: UpgradeDef[] = [
       };
       if (nextLevel >= 3) elements.Ar = 8 * (nextLevel - 2);
       return { cash, elements };
+    },
+  },
+  {
+    id: 'liquid_helium_chiller',
+    name: 'Superfluid Helium-4 Chillers',
+    shortDesc: 'Sub-2K pressurized Dewar towers adding +4.5/s cooling & -4% heat buildup per level.',
+    effectSummary: (lvl) =>
+      lvl === 0
+        ? 'Requires Cryo-Cooling Loops Lv.4'
+        : `-${(lvl * 4.5).toFixed(1)}/s Heat • -${lvl * 4}% Heat Buildup`,
+    maxLevel: 8,
+    keyElements: ['He', 'Ne', 'N', 'Ti', 'Al', 'Kr'],
+    getCost: (nextLevel): ResourceCost => {
+      const cash = roundCleanCash(
+        16_000 * Math.pow(1.62, nextLevel - 1) * getUpgradeLevelCostMultiplier(nextLevel, 8)
+      );
+      const minUpgrade = nextLevel === 1 ? { id: 'cryo' as const, level: 4 } : undefined;
+      if (nextLevel <= 4) {
+        return {
+          cash,
+          elements: {
+            He: 18 + 6 * nextLevel,
+            Ne: 10 + 4 * nextLevel,
+            Al: 14 + 5 * nextLevel,
+          },
+          minUpgrade,
+        };
+      }
+      return {
+        cash,
+        elements: {
+          He: 32 + 6 * (nextLevel - 4),
+          Kr: 8 + 4 * (nextLevel - 4),
+          Ti: 14 + 5 * (nextLevel - 4),
+        },
+      };
+    },
+  },
+  {
+    id: 'magnetic_heat_sink',
+    name: 'Magnetic Flux Heat Sinks',
+    shortDesc: 'Superconducting flux radiators adding +8.0/s cooling & -5% heat buildup per level for max fleets.',
+    effectSummary: (lvl) =>
+      lvl === 0
+        ? 'Requires Superfluid Helium-4 Chillers Lv.4'
+        : `-${(lvl * 8.0).toFixed(1)}/s Heat • -${lvl * 5}% Heat Buildup`,
+    maxLevel: 8,
+    keyElements: ['Nb', 'W', 'Xe', 'Pt', 'Au', 'He'],
+    getCost: (nextLevel): ResourceCost => {
+      const cash = roundCleanCash(
+        85_000 * Math.pow(1.65, nextLevel - 1) * getUpgradeLevelCostMultiplier(nextLevel, 8)
+      );
+      const minUpgrade =
+        nextLevel === 1 ? { id: 'liquid_helium_chiller' as const, level: 4 } : undefined;
+      if (nextLevel <= 4) {
+        return {
+          cash,
+          elements: {
+            Nb: 10 + 4 * nextLevel,
+            W: 12 + 4 * nextLevel,
+            Xe: 8 + 3 * nextLevel,
+          },
+          minUpgrade,
+        };
+      }
+      return {
+        cash,
+        elements: {
+          Nb: 20 + 5 * (nextLevel - 4),
+          Pt: 6 + 3 * (nextLevel - 4),
+          He: 40 + 8 * (nextLevel - 4),
+        },
+      };
     },
   },
   {

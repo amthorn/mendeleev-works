@@ -12,6 +12,8 @@ UTILITY_IDS = [
     'transmission',
     'drills',
     'cryo',
+    'liquid_helium_chiller',
+    'magnetic_heat_sink',
     'spectrometer',
 ]
 
@@ -176,6 +178,54 @@ def draw_utility(uid: str) -> Image.Image:
         fg.line(39, 25, 25, 39, '#47d4ff', 2)
         fg.circle(32, 32, 3.5, WHITE)
 
+    elif uid == 'liquid_helium_chiller':
+        # Superfluid Helium-4 Chillers: Twin pressurized Dewar cryo-towers + frosty cyan vortex bridge!
+        bg.grad_v(0, 0, 64, 64, ['#0c1c36', '#163866'])
+        bg.radial_glow(32, 30, 28, '#1fa6e8')
+        # Frost vapor mist behind top manifold
+        bg.circle(20, 12, 6, '#99ebff')
+        bg.circle(44, 12, 6, '#99ebff')
+        # Overhead superfluid bridge pipe
+        fg.rrect(12, 13, 40, 7, '#47c8f5', r=3)
+        fg.rect(14, 14, 36, 2, WHITE)
+        # Twin insulated Dewar vessels (left & right)
+        for tx in (10, 36):
+            fg.rrect(tx, 18, 18, 36, '#465e78', r=4)
+            fg.rect(tx + 2, 20, 5, 32, '#8fb4d9')
+            fg.rrect(tx + 6, 24, 6, 22, '#0e223d', r=2)
+            fg.rect(tx + 7, 26, 4, 18, '#5ce6ff')
+            fg.rect(tx + 8, 27, 2, 9, WHITE)
+        # Central frosted cryogenic heat-exchanger core
+        fg.rrect(25, 29, 14, 14, '#246eb8', r=3)
+        fg.circle(32, 36, 5, '#7cf7ff')
+        fg.circle(32, 36, 2, WHITE)
+        # Base mounting skid
+        fg.rrect(7, 51, 50, 6, '#3b4a5e', r=2)
+        fg.rect(9, 52, 46, 2, '#7d93ad')
+
+    elif uid == 'magnetic_heat_sink':
+        # Magnetic Flux Heat Sinks: Layered gold-titanium radiator fins + glowing violet-cyan flux rings!
+        bg.grad_v(0, 0, 64, 64, ['#12122b', '#231e4d'])
+        bg.radial_glow(32, 32, 28, '#4e36b8')
+        # Horizontal machined radiator fins stacked top to bottom
+        for fy in (14, 21, 28, 35, 42, 49):
+            fg.rrect(9, fy, 46, 4, '#6d8299', r=1)
+            fg.rect(11, fy, 16, 2, '#c7daed')
+            fg.rect(42, fy, 11, 2, '#e5ac24')
+        # Central magnetic flux containment column
+        fg.rrect(23, 10, 18, 46, '#2d3b52', r=3)
+        fg.rect(25, 12, 4, 42, '#627994')
+        # Glowing cryo-magnetic plasma core siphoning heat away
+        fg.rrect(27, 15, 10, 36, '#1a2740', r=2)
+        fg.rect(29, 17, 6, 32, '#5ce6ff')
+        fg.rect(31, 19, 2, 28, WHITE)
+        # Curved magnetic field flux arcs left & right
+        fg.arc(24, 33, 17, 19, 120, 240, 2, '#c47dff', steps=22)
+        fg.arc(40, 33, 17, 19, -60, 60, 2, '#c47dff', steps=22)
+        # Top & bottom golden cap rings
+        fg.rrect(20, 8, 24, 5, '#e5ac24', r=2)
+        fg.rrect(20, 53, 24, 5, '#e5ac24', r=2)
+
     elif uid == 'spectrometer':
         # Mass Spectrometer Array: Curved magnetic sector tube splitting ion beam into rainbow spectrum!
         bg.grad_v(0, 0, 64, 64, ['#161429', '#282247'])
@@ -203,7 +253,7 @@ def draw_utility(uid: str) -> Image.Image:
 
 def main():
     os.makedirs('public/sprites', exist_ok=True)
-    cols, rows = 4, 2
+    cols, rows = 5, 2
     sheet = Image.new('RGBA', (cols * 64, rows * 64), (0, 0, 0, 0))
 
     pad_x, pad_y = 148, 158

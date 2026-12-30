@@ -9,6 +9,8 @@ import {
 } from '../data/gameConfig';
 import {
   canAffordCost,
+  getAcceleratorCoolingPerSec,
+  getAcceleratorHeatGenPerSec,
   getCompatibleElements,
   getEffectiveBuyRigCost,
   getEffectiveRigLevelUpCost,
@@ -341,31 +343,68 @@ export function WorksTab({
       {/* ==================== RIGS TAB: ACTIVE FLEET ==================== */}
       {mode === 'rigs' && (
         <div className="space-y-3">
-          {hasAccelerator && (
-            <div className="retro-box px-3 py-2">
-              <div className="flex items-center justify-between text-base mb-1">
-                <span className="font-pixel text-[9px] text-[#cc2936]">
-                  CYCLOTRON CORE TEMP (CRYO LV.{state.upgrades.cryo})
-                </span>
-                <span className="font-pixel text-[9px] text-[#182028]">
-                  {Math.round(state.acceleratorHeat)}%
-                  {state.acceleratorOverheated ? ' OVERHEAT!' : ''}
-                </span>
+          {hasAccelerator && (() => {
+            const heatGen = getAcceleratorHeatGenPerSec(state);
+            const heatCool = getAcceleratorCoolingPerSec(state);
+            const netHeat = heatGen - heatCool;
+            const isHeating = netHeat > 0.05;
+            return (
+              <div className="retro-box px-3 py-2 space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-1.5 text-base">
+                  <span className="font-pixel text-[8px] sm:text-[9px] text-[#cc2936]">
+                    CYCLOTRON CORE TEMP
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`px-1.5 py-0.5 border font-pixel text-[6px] ${
+                        isHeating
+                          ? 'bg-[#ffe0e3] border-[#cc2936] text-[#9c1a25]'
+                          : 'bg-[#d8f5de] border-[#0c4a1c] text-[#04240d]'
+                      }`}
+                    >
+                      {isHeating
+                        ? `▲ +${netHeat.toFixed(1)}/s HEAT`
+                        : '✓ STABLE'}
+                    </span>
+                    <span className="font-pixel text-[9px] text-[#182028]">
+                      {Math.round(state.acceleratorHeat)}%
+                      {state.acceleratorOverheated ? ' OVERHEAT!' : ''}
+                    </span>
+                  </div>
+                </div>
+                <div className="gauge-track">
+                  <div
+                    className={
+                      state.acceleratorHeat > 75
+                        ? 'gauge-fill-red'
+                        : state.acceleratorHeat > 45
+                        ? 'gauge-fill-yellow'
+                        : 'gauge-fill-green'
+                    }
+                    style={{ width: `${Math.round(state.acceleratorHeat)}%` }}
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs text-[#506070]">
+                  <span>
+                    Heat Gen: <strong className="text-[#cc2936]">{heatGen.toFixed(1)}/s</strong> •
+                    Cooling: <strong className="text-[#2968b8]">{heatCool.toFixed(1)}/s</strong>
+                  </span>
+                  {isHeating && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShopSection('utilities');
+                        onGoToShop('utilities');
+                      }}
+                      className="text-[#2968b8] font-bold underline cursor-pointer"
+                    >
+                      Upgrade Cooling in Shop ▸
+                    </button>
+                  )}
+                </div>
               </div>
-              <div className="gauge-track">
-                <div
-                  className={
-                    state.acceleratorHeat > 75
-                      ? 'gauge-fill-red'
-                      : state.acceleratorHeat > 45
-                      ? 'gauge-fill-yellow'
-                      : 'gauge-fill-green'
-                  }
-                  style={{ width: `${Math.round(state.acceleratorHeat)}%` }}
-                />
-              </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* Fleet View Controls: Collapse/Expand All + Sector Filters */}
           {fleetGroups.length > 0 && (
@@ -1732,7 +1771,35 @@ export function WorksTab({
                     after: `${nextLevel * 20}%`,
                     delta: '+20% YIELD',
                   });
-                  btnLabel = `BUILD LV.${nextLevel} (+COOLING • +20% GAS)`;
+                  btnLabel = `BUILD LV.${nextLevel} (+2.4/s COOL • +20% GAS)`;
+                } else if (upg.id === 'liquid_helium_chiller') {
+                  diffRows.push({
+                    label: 'Cyclotron Cooling',
+                    before: `${(level * 4.5).toFixed(1)}/s`,
+                    after: `${(nextLevel * 4.5).toFixed(1)}/s`,
+                    delta: '+4.5/s COOL',
+                  });
+                  diffRows.push({
+                    label: 'Accel Heat Buildup',
+                    before: `-${level * 4}%`,
+                    after: `-${nextLevel * 4}%`,
+                    delta: '-4% HEAT',
+                  });
+                  btnLabel = `BUILD LV.${nextLevel} (+4.5/s COOL • -4% HEAT)`;
+                } else if (upg.id === 'magnetic_heat_sink') {
+                  diffRows.push({
+                    label: 'Cyclotron Cooling',
+                    before: `${(level * 8.0).toFixed(1)}/s`,
+                    after: `${(nextLevel * 8.0).toFixed(1)}/s`,
+                    delta: '+8.0/s COOL',
+                  });
+                  diffRows.push({
+                    label: 'Accel Heat Buildup',
+                    before: `-${level * 5}%`,
+                    after: `-${nextLevel * 5}%`,
+                    delta: '-5% HEAT',
+                  });
+                  btnLabel = `BUILD LV.${nextLevel} (+8.0/s COOL • -5% HEAT)`;
                 } else if (upg.id === 'spectrometer') {
                   diffRows.push({
                     label: 'Double-Yield (2x)',

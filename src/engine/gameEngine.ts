@@ -73,6 +73,27 @@ export function getLandmarkHeatFactor(state: GameState): number {
   return hasLandmark(state, 'cryo_observatory') ? 0.75 : 1;
 }
 
+export function getAcceleratorHeatFactor(state: GameState): number {
+  const heliumCut = 1 - Math.min(0.4, (state.upgrades.liquid_helium_chiller ?? 0) * 0.04);
+  const magCut = 1 - Math.min(0.5, (state.upgrades.magnetic_heat_sink ?? 0) * 0.05);
+  return getLandmarkHeatFactor(state) * heliumCut * magCut;
+}
+
+export function getAcceleratorCoolingPerSec(state: GameState): number {
+  return (
+    (state.upgrades.cryo ?? 0) * 2.4 +
+    (state.upgrades.liquid_helium_chiller ?? 0) * 4.5 +
+    (state.upgrades.magnetic_heat_sink ?? 0) * 8.0
+  );
+}
+
+export function getAcceleratorHeatGenPerSec(state: GameState): number {
+  const accelRigs = state.rigs.filter((r) => isAcceleratorSite(r.siteId));
+  if (accelRigs.length === 0) return 0;
+  const raw = accelRigs.reduce((sum, r) => sum + 1.2 + r.level * 0.35, 0);
+  return raw * getAcceleratorHeatFactor(state);
+}
+
 export function getLandmarkRigCostMultiplier(state: GameState): number {
   return hasLandmark(state, 'titanium_bridge') ? 0.88 : 1;
 }
@@ -534,6 +555,8 @@ export function createInitialState(now = Date.now()): GameState {
       transmission: 0,
       drills: 0,
       cryo: 0,
+      liquid_helium_chiller: 0,
+      magnetic_heat_sink: 0,
       spectrometer: 0,
     },
     market: createInitialMarket(),
@@ -705,13 +728,12 @@ export function stepGame(state: GameState, deltaSec: number, now = Date.now()): 
 
   const accelRigs = state.rigs.filter((r) => isAcceleratorSite(r.siteId));
   if (accelRigs.length > 0) {
+    const heatCool = getAcceleratorCoolingPerSec(state);
     if (accelOverheated) {
-      accelHeat = Math.max(0, accelHeat - deltaSec * (9 + state.upgrades.cryo * 2.4));
+      accelHeat = Math.max(0, accelHeat - deltaSec * (9 + heatCool));
       if (accelHeat <= 20) accelOverheated = false;
     } else {
-      const heatGen =
-        accelRigs.reduce((sum, r) => sum + 1.2 + r.level * 0.35, 0) * getLandmarkHeatFactor(state);
-      const heatCool = state.upgrades.cryo * 2.4;
+      const heatGen = getAcceleratorHeatGenPerSec(state);
       accelHeat = Math.min(100, Math.max(0, accelHeat + (heatGen - heatCool) * deltaSec));
       if (accelHeat >= 100) accelOverheated = true;
     }
@@ -1366,12 +1388,11 @@ export function calculateOfflineProgress(
   const accelRigs = state.rigs.filter((r) => isAcceleratorSite(r.siteId));
   let accelDutyCycle = 1;
   if (accelRigs.length > 0) {
-    const heatGen =
-      accelRigs.reduce((sum, r) => sum + 1.2 + r.level * 0.35, 0) * getLandmarkHeatFactor(state);
-    const heatCool = state.upgrades.cryo * 2.4;
+    const heatGen = getAcceleratorHeatGenPerSec(state);
+    const heatCool = getAcceleratorCoolingPerSec(state);
     if (heatGen > heatCool) {
       const tHeat = 80 / (heatGen - heatCool);
-      const tCool = 80 / (9 + state.upgrades.cryo * 2.4);
+      const tCool = 80 / (9 + heatCool);
       accelDutyCycle = tHeat / (tHeat + tCool);
     }
   }
