@@ -133,17 +133,33 @@ export function getRigActiveModules(
   return getRigModules(rig).filter((m): m is CompoundId => m !== null);
 }
 
+export function getRigModulesHeatFactor(modules?: (CompoundId | null)[]): number {
+  if (!modules || modules.length === 0) return 1;
+  let reduction = 0;
+  for (const m of modules) {
+    if (m) reduction += COMPOUND_BY_ID[m]?.moduleEffect.heatReduction ?? 0;
+  }
+  return Math.max(0.55, 1 - reduction);
+}
+
 export function getRigHeatGenForLevel(
   state: GameState,
   siteId: SiteId,
-  level: number
+  level: number,
+  modules?: (CompoundId | null)[]
 ): number {
   if (!isAcceleratorSite(siteId)) return 0;
-  return BASE_ACCELERATOR_HEAT_PER_RIG * getRigLevelHeatFactor(level) * getAcceleratorHeatFactor(state);
+  const baseHeat = SITE_BY_ID[siteId]?.baseHeatPerSec ?? BASE_ACCELERATOR_HEAT_PER_RIG;
+  return (
+    baseHeat *
+    getRigLevelHeatFactor(level) *
+    getAcceleratorHeatFactor(state) *
+    getRigModulesHeatFactor(modules)
+  );
 }
 
 export function getRigHeatGenPerSec(state: GameState, rig: OwnedRig): number {
-  return getRigHeatGenForLevel(state, rig.siteId, rig.level);
+  return getRigHeatGenForLevel(state, rig.siteId, rig.level, getRigActiveModules(rig));
 }
 
 export function getAcceleratorHeatGenPerSec(state: GameState): number {
@@ -175,11 +191,15 @@ export function getRigModulesSpeedMultiplier(modules?: (CompoundId | null)[]): n
 
 export function getRigModulesPowerFactor(modules?: (CompoundId | null)[]): number {
   if (!modules || modules.length === 0) return 1;
-  let savings = 0;
+  let delta = 0;
   for (const m of modules) {
-    if (m) savings += COMPOUND_BY_ID[m]?.moduleEffect.powerSavings ?? 0;
+    if (!m) continue;
+    const eff = COMPOUND_BY_ID[m]?.moduleEffect;
+    if (!eff) continue;
+    delta -= eff.powerSavings ?? 0;
+    delta += eff.powerDrawBonus ?? 0;
   }
-  return Math.max(0.25, 1 - savings);
+  return Math.max(0.35, 1 + delta);
 }
 
 export function getRigModulesAutoSellMultiplier(modules?: (CompoundId | null)[]): number {
@@ -281,6 +301,8 @@ export function getTransmissionSavingsFactor(state: GameState): number {
   return 1 - Math.min(0.42, state.upgrades.transmission * 0.07);
 }
 
+export const MIN_COMBINED_POWER_FACTOR = 0.3;
+
 export function getRigPowerMWForLevel(
   state: GameState,
   siteId: SiteId,
@@ -288,11 +310,12 @@ export function getRigPowerMWForLevel(
   modules?: (CompoundId | null)[]
 ): number {
   const site = SITE_BY_ID[siteId];
-  const factor =
+  const rawFactor =
     getRigLevelPowerFactor(level) *
     getTransmissionSavingsFactor(state) *
     getLandmarkPowerSavingsFactor(state) *
     getRigModulesPowerFactor(modules);
+  const factor = Math.max(MIN_COMBINED_POWER_FACTOR, rawFactor);
   return Math.max(1, Math.round(site.basePowerMW * factor));
 }
 

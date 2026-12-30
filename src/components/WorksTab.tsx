@@ -842,7 +842,7 @@ export function WorksTab({
                 : powerMW;
               const nextHeatGenPerSec =
                 !isMax && isAccelRig
-                  ? getRigHeatGenForLevel(state, rig.siteId, nextLevel)
+                  ? getRigHeatGenForLevel(state, rig.siteId, nextLevel, activeModules)
                   : heatGenPerSec;
               const nextSlotCount = !isMax ? getRigModuleSlotCount(nextLevel) : slotCount;
               const nextUnlocksSlot = !isMax && nextSlotCount > slotCount;
@@ -1692,11 +1692,16 @@ export function WorksTab({
                           <p className="text-base text-[#506070] leading-snug">
                             {site.tagline}
                           </p>
-                          <div className="text-sm text-[#182028] mt-1.5 flex flex-wrap gap-x-3">
+                          <div className="text-sm text-[#182028] mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5">
                             <span className="inline-flex items-center gap-1">
                               <BoltIcon className="w-4 h-4 shrink-0" />
                               {site.basePowerMW} MW
                             </span>
+                            {isAcceleratorSite(site.id) && (
+                              <span className="font-bold text-[#a61c3c]">
+                                Heat: +{getRigHeatGenForLevel(state, site.id, 1).toFixed(1)}/s
+                              </span>
+                            )}
                             <span>
                               Collected:{' '}
                               <strong className="text-[#1c8a3b]">
