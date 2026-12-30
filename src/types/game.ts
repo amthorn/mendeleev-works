@@ -175,6 +175,13 @@ export interface GameStats {
   } | null;
 }
 
+export interface ElementHistoryPoint {
+  t: number; // timestamp (ms)
+  price: number; // live market unit price ($)
+  rate: number; // combined mining rate (units/min) across owned rigs
+  stock: number; // current inventory stockpile
+}
+
 export interface GameState {
   version: number;
   cash: number;
@@ -184,6 +191,7 @@ export interface GameState {
   upgrades: Record<UpgradeId, number>;
   market: Record<string, MarketEntry>;
   marketNextTickAt: number;
+  elementHistory: Record<string, ElementHistoryPoint[]>;
   contracts: MunicipalContract[];
   acceleratorHeat: number; // 0..100
   acceleratorOverheated: boolean;

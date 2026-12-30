@@ -8,6 +8,7 @@ import {
 } from '../engine/gameEngine';
 import type { GameState } from '../types/game';
 import { formatCash, formatCount } from '../utils/format';
+import { MarketChartPanel } from './MarketChartPanel';
 
 interface MarketTabProps {
   state: GameState;
@@ -27,6 +28,16 @@ export function MarketTab({
   onInspectRequirement,
 }: MarketTabProps) {
   const [marketSort, setMarketSort] = useState<'owned' | 'hot' | 'value'>('owned');
+  const [selectedChartSymbol, setSelectedChartSymbol] = useState<string>(
+    () => state.rigs[0]?.targetSymbol ?? state.discovered[0] ?? 'Cu'
+  );
+
+  const handleFocusChartElement = (symbol: string) => {
+    setSelectedChartSymbol(symbol);
+    document
+      .getElementById('market-analytics-panel')
+      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const secsUntilTick = Math.max(
     0,
@@ -129,6 +140,15 @@ export function MarketTab({
           />
         </div>
       </div>
+
+      {/* Element Price / Mining Rate / Stockpile Line Graphs */}
+      <MarketChartPanel
+        state={state}
+        nowMs={nowMs}
+        selectedSymbol={selectedChartSymbol}
+        onSelectSymbol={setSelectedChartSymbol}
+        onInspectElement={onInspectElement}
+      />
 
       {/* Municipal Contracts Board */}
       <div className="retro-box p-3 space-y-2.5">
@@ -315,6 +335,17 @@ export function MarketTab({
                   </button>
 
                   <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleFocusChartElement(el.symbol)}
+                      title={`View ${el.name} (${el.symbol}) graphs`}
+                      aria-label={`View ${el.name} charts`}
+                      className={`retro-btn px-1.5 py-1.5 text-[8px] ${
+                        selectedChartSymbol === el.symbol ? 'retro-btn-blue' : 'retro-btn-cream'
+                      }`}
+                    >
+                      📈
+                    </button>
                     <button
                       onClick={() => onSell(el.symbol, 1)}
                       disabled={owned < 1}
