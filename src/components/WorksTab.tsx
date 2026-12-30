@@ -1035,7 +1035,7 @@ export function WorksTab({
             onClick={() => onGoToShop('rigs')}
             className="retro-btn retro-btn-blue w-full py-3 text-[10px]"
           >
-            + OPEN RIG SHOP (30 TYPES)
+            + OPEN RIG SHOP
           </button>
         </div>
       )}
