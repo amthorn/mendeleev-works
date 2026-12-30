@@ -15,6 +15,7 @@ import {
   getElementMiningRatePerMin,
   getMaxPowerMW,
   getPowerEfficiency,
+  getRigAutoSellThreshold,
   getRigBoostCost,
   getRigCycleSec,
   getRigCycleSecForElement,
@@ -30,6 +31,7 @@ import { CostPills } from './CostPills';
 import { BoltIcon, ElementVialIcon, SitePixelIcon, UpgradePixelIcon } from './PixelIcons';
 
 const COLLAPSED_SITES_STORAGE_KEY = 'mendeleev_collapsed_sites_v1';
+const AUTO_SELL_PRESETS = [0, 10, 25, 50, 100];
 
 interface WorksTabProps {
   mode: 'rigs' | 'shop';
@@ -41,6 +43,7 @@ interface WorksTabProps {
   onBoostRig: (rigId: string) => void;
   onSelectRigTarget: (rigId: string, symbol: string) => void;
   onToggleRigAutoSell: (rigId: string) => void;
+  onSetRigAutoSellThreshold: (rigId: string, threshold: number) => void;
   onLevelUpRig: (rigId: string) => void;
   onBuyRig: (siteId: SiteId, initialTarget: string) => void;
   onBuyUpgrade: (upgradeId: UpgradeId) => void;
@@ -64,6 +67,7 @@ export function WorksTab({
   onBoostRig,
   onSelectRigTarget,
   onToggleRigAutoSell,
+  onSetRigAutoSellThreshold,
   onLevelUpRig,
   onBuyRig,
   onBuyUpgrade,
@@ -327,6 +331,7 @@ export function WorksTab({
             let maxPct = 0;
             let upgradeReadyCount = 0;
             let autoSellCount = 0;
+            let activelySellingCount = 0;
             let autoSellCashPerMin = 0;
             const targetTotals = new Map<
               string,
@@ -352,7 +357,12 @@ export function WorksTab({
 
               if (rig.autoSell) {
                 autoSellCount += 1;
-                autoSellCashPerMin += rate * getElementMarketPrice(state, rig.targetSymbol);
+                const stock = state.inventory[rig.targetSymbol] ?? 0;
+                const thresh = getRigAutoSellThreshold(rig);
+                if (stock >= thresh) {
+                  activelySellingCount += 1;
+                  autoSellCashPerMin += rate * getElementMarketPrice(state, rig.targetSymbol);
+                }
               }
 
               if (rig.level < site.maxLevel) {
@@ -456,12 +466,20 @@ export function WorksTab({
                             </span>
                           )}
                           {autoSellCount > 0 && (
-                            <span className="px-1.5 py-0.5 bg-[#ffe066] text-[#211604] border border-[#182028] font-pixel text-[7px]">
-                              $ AUTO-SELL{' '}
-                              {autoSellCount === rigs.length
-                                ? 'ON'
-                                : `${autoSellCount}/${rigs.length}`}{' '}
-                              (~{formatCash(autoSellCashPerMin)}/m)
+                            <span
+                              className={`px-1.5 py-0.5 border border-[#182028] font-pixel text-[7px] ${
+                                activelySellingCount > 0
+                                  ? 'bg-[#ffe066] text-[#211604]'
+                                  : 'bg-[#dbeafe] text-[#12325a]'
+                              }`}
+                            >
+                              {activelySellingCount > 0
+                                ? `$ AUTO-SELL ${
+                                    autoSellCount === rigs.length
+                                      ? 'ON'
+                                      : `${autoSellCount}/${rigs.length}`
+                                  } (~${formatCash(autoSellCashPerMin)}/m)`
+                                : `⏳ AUTO-SELL: STOCKING (${autoSellCount}/${rigs.length})`}
                             </span>
                           )}
                         </div>
@@ -552,6 +570,10 @@ export function WorksTab({
               const targetOwned = state.inventory[targetEl.symbol] ?? 0;
               const unitPrice = getElementMarketPrice(state, targetEl.symbol);
               const autoSellOn = Boolean(rig.autoSell);
+              const autoSellThreshold = getRigAutoSellThreshold(rig);
+              const isAccumulatingForTarget =
+                autoSellOn && autoSellThreshold > 0 && targetOwned < autoSellThreshold;
+              const isActivelyAutoSelling = autoSellOn && !isAccumulatingForTarget;
               const estCashPerMin = ratePerMin * unitPrice;
 
               const isMax = rig.level >= site.maxLevel;
@@ -615,10 +637,14 @@ export function WorksTab({
                             rig.lastYield.soldFor ? 'text-[#99610b]' : 'text-[#1c8a3b]'
                           }`}
                         >
-                          {rig.lastYield.soldFor
-                            ? `Auto-sold ${rig.lastYield.amount} ${rig.lastYield.symbol} → +${formatCash(
-                                rig.lastYield.soldFor
-                              )}`
+                          {rig.lastYield.soldFor && rig.lastYield.storedAmount
+                            ? `Stored +${rig.lastYield.storedAmount} • Auto-sold ${
+                                rig.lastYield.soldAmount ?? rig.lastYield.amount
+                              } ${rig.lastYield.symbol} → +${formatCash(rig.lastYield.soldFor)}`
+                            : rig.lastYield.soldFor
+                            ? `Auto-sold ${
+                                rig.lastYield.soldAmount ?? rig.lastYield.amount
+                              } ${rig.lastYield.symbol} → +${formatCash(rig.lastYield.soldFor)}`
                             : `Last harvest: +${rig.lastYield.amount} ${rig.lastYield.symbol}`}
                           {rig.lastYield.isNew
                             ? ` ★ NEW!${
@@ -653,8 +679,12 @@ export function WorksTab({
                           {targetEl.name}
                         </div>
                         <div className="text-sm text-[#506070]">
-                          {autoSellOn ? 'Auto-Selling' : 'Mining'} • Stock:{' '}
-                          <strong className="text-[#99610b]">{targetOwned}</strong>
+                          {isActivelyAutoSelling
+                            ? 'Auto-Selling'
+                            : isAccumulatingForTarget
+                            ? `Stocking (${targetOwned}/${autoSellThreshold})`
+                            : 'Mining'}{' '}
+                          • Stock: <strong className="text-[#99610b]">{targetOwned}</strong>
                         </div>
                       </div>
                     </button>
@@ -743,47 +773,116 @@ export function WorksTab({
                     </div>
                   )}
 
-                  {/* Per-Rig Opt-In Auto-Sell Toggle Strip */}
+                  {/* Per-Rig Opt-In Auto-Sell Toggle & Target Threshold Strip */}
                   <div
-                    className={`mt-2 flex items-center justify-between gap-2 px-2.5 py-1.5 border-2 border-[#182028] ${
-                      autoSellOn ? 'bg-[#fff5cc]' : 'bg-[#f2f0e4]'
+                    className={`mt-2 px-2.5 py-2 border-2 border-[#182028] space-y-2 ${
+                      isActivelyAutoSelling
+                        ? 'bg-[#fff5cc]'
+                        : isAccumulatingForTarget
+                        ? 'bg-[#e6f2ff]'
+                        : 'bg-[#f2f0e4]'
                     }`}
                   >
-                    <div className="min-w-0 leading-tight">
-                      <div
-                        className={`font-pixel text-[7px] ${
-                          autoSellOn ? 'text-[#7a4b00]' : 'text-[#506070]'
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0 leading-tight">
+                        <div
+                          className={`font-pixel text-[7px] ${
+                            isActivelyAutoSelling
+                              ? 'text-[#7a4b00]'
+                              : isAccumulatingForTarget
+                              ? 'text-[#1b4e8a]'
+                              : 'text-[#506070]'
+                          }`}
+                        >
+                          {isActivelyAutoSelling
+                            ? autoSellThreshold > 0
+                              ? `$ AUTO-SELL ACTIVE (KEEP ${autoSellThreshold})`
+                              : '$ AUTO-SELL ACTIVE'
+                            : isAccumulatingForTarget
+                            ? `⏳ STOCKING TO ${autoSellThreshold} (${targetOwned}/${autoSellThreshold})`
+                            : 'AUTO-SELL HARVEST'}
+                        </div>
+                        <div className="text-sm text-[#182028]">
+                          {isActivelyAutoSelling ? (
+                            <>
+                              Sells {targetEl.symbol} at{' '}
+                              <strong className="text-[#99610b]">{formatCash(unitPrice)}</strong>/ea
+                              (~{formatCash(estCashPerMin)}/m)
+                            </>
+                          ) : isAccumulatingForTarget ? (
+                            <>
+                              Need <strong>{autoSellThreshold - targetOwned}</strong> more{' '}
+                              {targetEl.symbol}, then sells at{' '}
+                              <strong className="text-[#99610b]">{formatCash(unitPrice)}</strong>/ea
+                            </>
+                          ) : (
+                            <>
+                              Storing {targetEl.symbol} • Market:{' '}
+                              <strong className="text-[#506070]">{formatCash(unitPrice)}</strong>/ea
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={autoSellOn}
+                        onClick={() => onToggleRigAutoSell(rig.id)}
+                        className={`retro-btn px-2.5 py-1.5 text-[8px] shrink-0 ${
+                          autoSellOn ? 'retro-btn-gold' : 'retro-btn-cream'
                         }`}
                       >
-                        {autoSellOn ? '$ AUTO-SELL ACTIVE' : 'AUTO-SELL HARVEST'}
-                      </div>
-                      <div className="text-sm text-[#182028]">
-                        {autoSellOn ? (
-                          <>
-                            Sells {targetEl.symbol} at{' '}
-                            <strong className="text-[#99610b]">{formatCash(unitPrice)}</strong>/ea (~
-                            {formatCash(estCashPerMin)}/m)
-                          </>
-                        ) : (
-                          <>
-                            Storing {targetEl.symbol} • Market:{' '}
-                            <strong className="text-[#506070]">{formatCash(unitPrice)}</strong>/ea
-                          </>
-                        )}
-                      </div>
+                        {autoSellOn ? 'AUTO-SELL: ON' : 'AUTO-SELL: OFF'}
+                      </button>
                     </div>
 
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={autoSellOn}
-                      onClick={() => onToggleRigAutoSell(rig.id)}
-                      className={`retro-btn px-2.5 py-1.5 text-[8px] shrink-0 ${
-                        autoSellOn ? 'retro-btn-gold' : 'retro-btn-cream'
-                      }`}
-                    >
-                      {autoSellOn ? 'AUTO-SELL: ON' : 'AUTO-SELL: OFF'}
-                    </button>
+                    {autoSellOn && (
+                      <div className="pt-1.5 border-t border-[#182028]/25 flex flex-wrap items-center justify-between gap-1.5">
+                        <span className="font-pixel text-[7px] text-[#182028]">
+                          SELL ABOVE STOCK:
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1">
+                          {AUTO_SELL_PRESETS.map((preset) => {
+                            const active = autoSellThreshold === preset;
+                            return (
+                              <button
+                                key={preset}
+                                type="button"
+                                onClick={() => onSetRigAutoSellThreshold(rig.id, preset)}
+                                className={`px-1.5 py-0.5 border-2 border-[#182028] font-pixel text-[7px] cursor-pointer ${
+                                  active
+                                    ? 'bg-[#2968b8] text-white'
+                                    : 'bg-[#f8f7ee] text-[#182028]'
+                                }`}
+                              >
+                                {preset === 0 ? '0 (ALL)' : preset}
+                              </button>
+                            );
+                          })}
+                          <input
+                            type="number"
+                            min={0}
+                            max={999999}
+                            inputMode="numeric"
+                            aria-label={`Auto-sell stockpile target for ${site.name} #${rig.rigNumber}`}
+                            value={autoSellThreshold}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              if (raw === '') {
+                                onSetRigAutoSellThreshold(rig.id, 0);
+                                return;
+                              }
+                              const parsed = Number.parseInt(raw, 10);
+                              if (!Number.isNaN(parsed)) {
+                                onSetRigAutoSellThreshold(rig.id, parsed);
+                              }
+                            }}
+                            className="w-16 px-1.5 py-0.5 bg-white border-2 border-[#182028] font-mono text-sm font-bold text-[#182028] text-right"
+                          />
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* Animated Extraction Gauge */}
@@ -792,8 +891,10 @@ export function WorksTab({
                       <span className="font-pixel text-[8px] text-[#506070]">
                         {isOverheated
                           ? 'OVERHEATED! VENT TO RESUME'
-                          : autoSellOn
+                          : isActivelyAutoSelling
                           ? `AUTO-SELLING ${targetEl.symbol.toUpperCase()} • ${formatRate(ratePerMin)}`
+                          : isAccumulatingForTarget
+                          ? `STOCKING ${targetEl.symbol.toUpperCase()} (${targetOwned}/${autoSellThreshold}) • ${formatRate(ratePerMin)}`
                           : `MINING ${targetEl.symbol.toUpperCase()} ONLY • ${formatRate(ratePerMin)}`}
                       </span>
                       <span className="font-pixel text-[8px] text-[#182028]">

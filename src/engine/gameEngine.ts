@@ -304,6 +304,7 @@ export function createInitialState(now = Date.now()): GameState {
     targetSymbol: 'Cu',
     progressSec: 0,
     autoSell: false,
+    autoSellThreshold: 0,
     lastYield: null,
   };
 
@@ -428,6 +429,35 @@ function rollRigHarvest(
   return { symbol: targetEl.symbol, amount, isNew, discoveryBonus };
 }
 
+export function getRigAutoSellThreshold(rig: OwnedRig): number {
+  return Math.max(0, Math.min(999_999, Math.floor(Number(rig.autoSellThreshold) || 0)));
+}
+
+/**
+ * Splits a rig harvest between stockpile storage and instant auto-sell based on the rig's target threshold.
+ * - autoSell OFF: stores 100%.
+ * - autoSell ON & threshold 0: sells 100% immediately.
+ * - autoSell ON & threshold > 0: accumulates until inventory[symbol] reaches threshold, then sells any surplus.
+ *   If stockpile later drops below threshold (e.g. from upgrades/contracts), automatically accumulates again.
+ */
+function splitRigHarvestForAutoSell(
+  state: GameState,
+  rig: OwnedRig,
+  symbol: string,
+  amount: number,
+  currentStock: number
+): { toStore: number; toSell: number; cashEarned: number } {
+  if (!rig.autoSell) {
+    return { toStore: amount, toSell: 0, cashEarned: 0 };
+  }
+  const threshold = getRigAutoSellThreshold(rig);
+  const needed = Math.max(0, threshold - currentStock);
+  const toStore = Math.min(amount, needed);
+  const toSell = amount - toStore;
+  const cashEarned = toSell > 0 ? getElementMarketPrice(state, symbol) * toSell : 0;
+  return { toStore, toSell, cashEarned };
+}
+
 export interface StepResult {
   nextState: GameState;
   newDiscoveries: string[];
@@ -475,6 +505,8 @@ export function stepGame(state: GameState, deltaSec: number, now = Date.now()): 
       const completions = Math.min(5, Math.floor(progress / cycleSec));
       progress -= completions * cycleSec;
       let totalAmt = 0;
+      let totalStored = 0;
+      let totalSold = 0;
       let anyNew = false;
       let rigDiscoveryBonus = 0;
       let rigSoldCash = 0;
@@ -484,13 +516,22 @@ export function stepGame(state: GameState, deltaSec: number, now = Date.now()): 
         const res = rollRigHarvest(state, rig, discoveredSet);
         minedSym = res.symbol;
         totalAmt += res.amount;
-        if (rig.autoSell) {
-          const earned = getElementMarketPrice(state, res.symbol) * res.amount;
-          rigSoldCash += earned;
-          autoSoldCash += earned;
-          autoSoldItems += res.amount;
-        } else {
-          nextInv[res.symbol] = (nextInv[res.symbol] ?? 0) + res.amount;
+        const split = splitRigHarvestForAutoSell(
+          state,
+          rig,
+          res.symbol,
+          res.amount,
+          nextInv[res.symbol] ?? 0
+        );
+        if (split.toStore > 0) {
+          nextInv[res.symbol] = (nextInv[res.symbol] ?? 0) + split.toStore;
+          totalStored += split.toStore;
+        }
+        if (split.toSell > 0) {
+          totalSold += split.toSell;
+          rigSoldCash += split.cashEarned;
+          autoSoldCash += split.cashEarned;
+          autoSoldItems += split.toSell;
         }
         if (res.isNew) {
           anyNew = true;
@@ -506,6 +547,8 @@ export function stepGame(state: GameState, deltaSec: number, now = Date.now()): 
         amount: totalAmt,
         isNew: anyNew,
         discoveryBonus: rigDiscoveryBonus > 0 ? rigDiscoveryBonus : undefined,
+        storedAmount: totalStored > 0 ? totalStored : undefined,
+        soldAmount: totalSold > 0 ? totalSold : undefined,
         soldFor: rigSoldCash > 0 ? rigSoldCash : undefined,
       };
       harvestedRigIds.push(rig.id);
@@ -621,11 +664,19 @@ export function boostRig(state: GameState, rigId: string): BoostResult {
   if (progress >= cycleSec) {
     progress -= cycleSec;
     const res = rollRigHarvest(state, rig, discoveredSet);
-    if (rig.autoSell) {
-      autoSoldCash = getElementMarketPrice(state, res.symbol) * res.amount;
-      autoSoldItems = res.amount;
-    } else {
-      nextInv[res.symbol] = (nextInv[res.symbol] ?? 0) + res.amount;
+    const split = splitRigHarvestForAutoSell(
+      state,
+      rig,
+      res.symbol,
+      res.amount,
+      nextInv[res.symbol] ?? 0
+    );
+    if (split.toStore > 0) {
+      nextInv[res.symbol] = (nextInv[res.symbol] ?? 0) + split.toStore;
+    }
+    if (split.toSell > 0) {
+      autoSoldCash = split.cashEarned;
+      autoSoldItems = split.toSell;
     }
     if (res.isNew) {
       newDiscoveries.push(res.symbol);
@@ -636,6 +687,8 @@ export function boostRig(state: GameState, rigId: string): BoostResult {
       amount: res.amount,
       isNew: res.isNew,
       discoveryBonus: res.discoveryBonus > 0 ? res.discoveryBonus : undefined,
+      storedAmount: split.toStore > 0 ? split.toStore : undefined,
+      soldAmount: split.toSell > 0 ? split.toSell : undefined,
       soldFor: autoSoldCash > 0 ? autoSoldCash : undefined,
     };
     harvestsAdded = 1;
@@ -701,6 +754,24 @@ export function toggleRigAutoSell(state: GameState, rigId: string): GameState | 
   };
 }
 
+export function setRigAutoSellThreshold(
+  state: GameState,
+  rigId: string,
+  threshold: number
+): GameState | null {
+  const rig = state.rigs.find((r) => r.id === rigId);
+  if (!rig) return null;
+  const clean = Math.max(0, Math.min(999_999, Math.floor(Number.isFinite(threshold) ? threshold : 0)));
+  if (getRigAutoSellThreshold(rig) === clean) return state;
+
+  return {
+    ...state,
+    rigs: state.rigs.map((r) =>
+      r.id === rigId ? { ...r, autoSellThreshold: clean } : r
+    ),
+  };
+}
+
 export function buyNewRig(
   state: GameState,
   siteId: SiteId,
@@ -730,6 +801,7 @@ export function buyNewRig(
     targetSymbol: chosenTarget,
     progressSec: 0,
     autoSell: false,
+    autoSellThreshold: 0,
     lastYield: null,
   };
 
@@ -898,12 +970,20 @@ export function calculateOfflineProgress(
 
     for (let c = 0; c < cycles; c++) {
       const res = rollRigHarvest(state, rig, discoveredSet);
-      if (rig.autoSell) {
-        autoSoldCash += getElementMarketPrice(state, res.symbol) * res.amount;
-        autoSoldCount += res.amount;
-      } else {
-        nextInv[res.symbol] = (nextInv[res.symbol] ?? 0) + res.amount;
-        elementsGained[res.symbol] = (elementsGained[res.symbol] ?? 0) + res.amount;
+      const split = splitRigHarvestForAutoSell(
+        state,
+        rig,
+        res.symbol,
+        res.amount,
+        nextInv[res.symbol] ?? 0
+      );
+      if (split.toStore > 0) {
+        nextInv[res.symbol] = (nextInv[res.symbol] ?? 0) + split.toStore;
+        elementsGained[res.symbol] = (elementsGained[res.symbol] ?? 0) + split.toStore;
+      }
+      if (split.toSell > 0) {
+        autoSoldCash += split.cashEarned;
+        autoSoldCount += split.toSell;
       }
       totalItems += res.amount;
       if (res.isNew) {
@@ -1011,6 +1091,10 @@ export function parseAndValidateSave(raw: string): GameState | null {
           targetSymbol,
           progressSec: Math.max(0, Number(r.progressSec) || 0),
           autoSell: Boolean(r.autoSell),
+          autoSellThreshold: Math.max(
+            0,
+            Math.min(999_999, Math.floor(Number(r.autoSellThreshold) || 0))
+          ),
           lastYield: null,
         });
       }
@@ -1033,6 +1117,7 @@ export function parseAndValidateSave(raw: string): GameState | null {
           targetSymbol: def.defaultTarget,
           progressSec: Math.max(0, Number(old.progressSec) || 0),
           autoSell: false,
+          autoSellThreshold: 0,
           lastYield: null,
         });
       }
