@@ -57,6 +57,8 @@ export type UpgradeId =
   | 'transmission'
   | 'drills'
   | 'cryo'
+  | 'liquid_helium_chiller'
+  | 'magnetic_heat_sink'
   | 'spectrometer';
 
 export type TabId = 'rigs' | 'shop' | 'town' | 'table' | 'market' | 'menu';

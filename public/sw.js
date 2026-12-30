@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mendeleev-works-v43';
+const CACHE_NAME = 'mendeleev-works-v44';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -10,7 +10,7 @@ const APP_SHELL = [
   '/sprites/rigs-sheet.png?v=px2',
   '/sprites/elements-sheet.png?v=px2',
   '/sprites/hud-icons.png?v=px3',
-  '/sprites/utility-icons.png?v=px4',
+  '/sprites/utility-icons.png?v=px6',
   '/sprites/compounds-sheet.png?v=px5',
   '/sprites/landmarks-sheet.png?v=px5',
   '/sprites/skyline-base.png?v=px5',

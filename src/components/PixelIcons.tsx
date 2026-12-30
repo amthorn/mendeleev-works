@@ -240,7 +240,9 @@ function Sprite4x2({
   );
 }
 
-const UTILITY_SHEET_URL = '/sprites/utility-icons.png?v=px4';
+const UTILITY_COLS = 5;
+const UTILITY_ROWS = 2;
+const UTILITY_SHEET_URL = '/sprites/utility-icons.png?v=px6';
 const UTILITY_SPRITE_INDEX: Record<UpgradeId, number> = {
   generators: 0,
   geothermal_plants: 1,
@@ -249,7 +251,9 @@ const UTILITY_SPRITE_INDEX: Record<UpgradeId, number> = {
   transmission: 4,
   drills: 5,
   cryo: 6,
-  spectrometer: 7,
+  liquid_helium_chiller: 7,
+  magnetic_heat_sink: 8,
+  spectrometer: 9,
 };
 
 export function UpgradePixelIcon({
@@ -259,7 +263,33 @@ export function UpgradePixelIcon({
   id: UpgradeId;
   className?: string;
 }) {
-  return <Sprite4x2 url={UTILITY_SHEET_URL} idx={UTILITY_SPRITE_INDEX[id] ?? 0} className={className} />;
+  const idx = UTILITY_SPRITE_INDEX[id] ?? 0;
+  const col = idx % UTILITY_COLS;
+  const row = Math.floor(idx / UTILITY_COLS);
+
+  return (
+    <div
+      className={`relative overflow-hidden select-none ${className}`}
+      aria-hidden="true"
+    >
+      <img
+        src={UTILITY_SHEET_URL}
+        alt=""
+        draggable={false}
+        style={{
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          width: `${UTILITY_COLS * 100}%`,
+          height: `${UTILITY_ROWS * 100}%`,
+          maxWidth: 'none',
+          display: 'block',
+          imageRendering: 'pixelated',
+          transform: `translate(${-(col * 100) / UTILITY_COLS}%, ${-(row * 100) / UTILITY_ROWS}%)`,
+        }}
+      />
+    </div>
+  );
 }
 
 const COMPOUNDS_SHEET_URL = '/sprites/compounds-sheet.png?v=px5';
