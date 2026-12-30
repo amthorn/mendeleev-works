@@ -1,16 +1,17 @@
 import { useEffect, useState } from 'react';
 import { CATEGORY_META, ELEMENTS_BY_SITE, ELEMENT_BY_SYMBOL } from '../data/elements';
+import { COMPOUNDS, COMPOUND_BY_ID } from '../data/foundryConfig';
 import {
   SECTORS,
   SITES,
   SITE_BY_ID,
   UPGRADES,
-  getBuyRigCost,
-  getRigLevelUpCost,
 } from '../data/gameConfig';
 import {
   canAffordCost,
   getCompatibleElements,
+  getEffectiveBuyRigCost,
+  getEffectiveRigLevelUpCost,
   getElementMarketPrice,
   getElementMiningRatePerMin,
   getMaxPowerMW,
@@ -21,15 +22,30 @@ import {
   getRigCycleSec,
   getRigCycleSecForElement,
   getRigLevelSpeedMultiplier,
+  getRigModuleAutoSellMultiplier,
   getRigPowerMW,
   getRigsBySite,
   getUsedPowerMW,
   isAcceleratorSite,
 } from '../engine/gameEngine';
-import type { GameState, OwnedRig, SectorId, SiteDef, SiteId, UpgradeId } from '../types/game';
+import type {
+  CompoundId,
+  GameState,
+  OwnedRig,
+  SectorId,
+  SiteDef,
+  SiteId,
+  UpgradeId,
+} from '../types/game';
 import { formatCash } from '../utils/format';
 import { CostPills } from './CostPills';
-import { BoltIcon, ElementVialIcon, SitePixelIcon, UpgradePixelIcon } from './PixelIcons';
+import {
+  BoltIcon,
+  CompoundPixelIcon,
+  ElementVialIcon,
+  SitePixelIcon,
+  UpgradePixelIcon,
+} from './PixelIcons';
 
 const COLLAPSED_SITES_STORAGE_KEY = 'mendeleev_collapsed_sites_v1';
 const AUTO_SELL_PRESETS = [0, 10, 25, 50, 100, 200, 300];
@@ -43,10 +59,12 @@ interface WorksTabProps {
   onClearRigFocus: () => void;
   onGoToShop: (initialSection?: 'rigs' | 'utilities') => void;
   onGoToRigs: () => void;
+  onGoToFoundry: () => void;
   onBoostRig: (rigId: string) => void;
   onSelectRigTarget: (rigId: string, symbol: string) => void;
   onToggleRigAutoSell: (rigId: string) => void;
   onSetRigAutoSellThreshold: (rigId: string, threshold: number) => void;
+  onEquipRigModule: (rigId: string, moduleId: CompoundId | null) => void;
   onLevelUpRig: (rigId: string) => void;
   onBuyRig: (siteId: SiteId, initialTarget: string) => void;
   onBuyUpgrade: (upgradeId: UpgradeId) => void;
@@ -69,10 +87,12 @@ export function WorksTab({
   onClearRigFocus,
   onGoToShop,
   onGoToRigs,
+  onGoToFoundry,
   onBoostRig,
   onSelectRigTarget,
   onToggleRigAutoSell,
   onSetRigAutoSellThreshold,
+  onEquipRigModule,
   onLevelUpRig,
   onBuyRig,
   onBuyUpgrade,
@@ -129,7 +149,7 @@ export function WorksTab({
   const getMissingSourceElements = (siteId: SiteId): string[] => {
     const ownedCount = getRigsBySite(state, siteId).length;
     if (ownedCount > 0) return [];
-    const cost = getBuyRigCost(siteId, ownedCount);
+    const cost = getEffectiveBuyRigCost(state, siteId, ownedCount);
     if (!cost.elements) return [];
     return Object.entries(cost.elements)
       .filter(([sym, req]) => req > 0 && !obtainableSet.has(sym) && (state.inventory[sym] ?? 0) < req)
@@ -149,7 +169,7 @@ export function WorksTab({
     // If the target rig is in the collapsed Future Rigs section, auto-expand so it can scroll into view
     const ownedForFocus = getRigsBySite(state, shopFocus.siteId).length;
     if (ownedForFocus === 0) {
-      const focusCost = getBuyRigCost(shopFocus.siteId, 0);
+      const focusCost = getEffectiveBuyRigCost(state, shopFocus.siteId, 0);
       const obt = new Set(getObtainableElements(state));
       const needsUnownedRig = Object.entries(focusCost.elements ?? {}).some(
         ([sym, req]) => req > 0 && !obt.has(sym) && (state.inventory[sym] ?? 0) < req
@@ -223,7 +243,7 @@ export function WorksTab({
   const affordableShopRigsCount = SITES.filter((site) => {
     const owned = getRigsBySite(state, site.id).length;
     if (owned >= site.maxRigs) return false;
-    return canAffordCost(state, getBuyRigCost(site.id, owned));
+    return canAffordCost(state, getEffectiveBuyRigCost(state, site.id, owned));
   }).length;
 
   const hasAccelerator = state.rigs.some((r) => isAcceleratorSite(r.siteId));
@@ -259,7 +279,7 @@ export function WorksTab({
     if (shopFilter === 'all') return true;
     if (shopFilter === 'affordable') {
       const owned = getRigsBySite(state, site.id).length;
-      return owned < site.maxRigs && canAffordCost(state, getBuyRigCost(site.id, owned));
+      return owned < site.maxRigs && canAffordCost(state, getEffectiveBuyRigCost(state, site.id, owned));
     }
     return site.sector === shopFilter;
   });
@@ -445,7 +465,8 @@ export function WorksTab({
                 state,
                 rig.siteId,
                 rig.level,
-                rig.targetSymbol
+                rig.targetSymbol,
+                rig.moduleId
               );
               const pct = Math.min(100, Math.max(0, (rig.progressSec / cycleSec) * 100));
 
@@ -464,7 +485,10 @@ export function WorksTab({
                 if (stock >= thresh) {
                   rigActivelySelling = true;
                   activelySellingCount += 1;
-                  autoSellCashPerMin += rate * getElementMarketPrice(state, rig.targetSymbol);
+                  autoSellCashPerMin +=
+                    rate *
+                    getElementMarketPrice(state, rig.targetSymbol) *
+                    getRigModuleAutoSellMultiplier(rig.moduleId);
                 } else {
                   rigStocking = true;
                   stockingCount += 1;
@@ -472,7 +496,7 @@ export function WorksTab({
               }
 
               if (rig.level < site.maxLevel) {
-                const nextCost = getRigLevelUpCost(rig.siteId, rig.level + 1);
+                const nextCost = getEffectiveRigLevelUpCost(state, rig.siteId, rig.level + 1);
                 if (canAffordCost(state, nextCost)) upgradeReadyCount += 1;
               }
 
@@ -683,7 +707,8 @@ export function WorksTab({
                 state,
                 rig.siteId,
                 rig.level,
-                rig.targetSymbol
+                rig.targetSymbol,
+                rig.moduleId
               );
               const speedMult = getRigLevelSpeedMultiplier(rig.level);
               const pct = Math.min(100, Math.max(0, (rig.progressSec / cycleSec) * 100));
@@ -697,14 +722,24 @@ export function WorksTab({
               const isAccumulatingForTarget =
                 autoSellOn && autoSellThreshold > 0 && targetOwned < autoSellThreshold;
               const isActivelyAutoSelling = autoSellOn && !isAccumulatingForTarget;
-              const estCashPerMin = ratePerMin * unitPrice;
+              const estCashPerMin =
+                ratePerMin * unitPrice * getRigModuleAutoSellMultiplier(rig.moduleId);
+              const equippedModule = rig.moduleId ? COMPOUND_BY_ID[rig.moduleId] : null;
 
               const isMax = rig.level >= site.maxLevel;
-              const nextCost = !isMax ? getRigLevelUpCost(rig.siteId, rig.level + 1) : null;
+              const nextCost = !isMax
+                ? getEffectiveRigLevelUpCost(state, rig.siteId, rig.level + 1)
+                : null;
               const canLevelUp = nextCost ? canAffordCost(state, nextCost) : false;
               const nextSpeedMult = !isMax ? getRigLevelSpeedMultiplier(rig.level + 1) : speedMult;
               const nextRatePerMin = !isMax
-                ? getElementMiningRatePerMin(state, rig.siteId, rig.level + 1, rig.targetSymbol)
+                ? getElementMiningRatePerMin(
+                    state,
+                    rig.siteId,
+                    rig.level + 1,
+                    rig.targetSymbol,
+                    rig.moduleId
+                  )
                 : ratePerMin;
 
               const configOpen = Boolean(openConfigRigs[rig.id]);
@@ -722,9 +757,19 @@ export function WorksTab({
                 >
                   {/* Full-Width Rig Title Header (never clips) */}
                   <div className="flex flex-wrap items-center justify-between gap-1.5 pb-2 mb-2 border-b-2 border-[#d5d2c2]">
-                    <h3 className="font-pixel text-[10px] sm:text-[11px] text-[#182028] leading-relaxed break-words">
-                      {site.name} #{rig.rigNumber}
-                    </h3>
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                      <h3 className="font-pixel text-[10px] sm:text-[11px] text-[#182028] leading-relaxed break-words">
+                        {site.name} #{rig.rigNumber}
+                      </h3>
+                      {equippedModule && (
+                        <span
+                          title={`Equipped Module: ${equippedModule.name} (${equippedModule.moduleEffect.summary})`}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-[#d8f5de] border border-[#0c4a1c] text-[#04240d] font-pixel text-[6px]"
+                        >
+                          ⚙ {equippedModule.formula}
+                        </span>
+                      )}
+                    </div>
                     <div className="flex items-center gap-1.5 shrink-0">
                       <span
                         className="font-pixel text-[8px] px-1.5 py-0.5 border-2 border-[#182028] text-white"
@@ -872,13 +917,15 @@ export function WorksTab({
                               state,
                               rig.siteId,
                               rig.level,
-                              el.symbol
+                              el.symbol,
+                              rig.moduleId
                             );
                             const elRate = getElementMiningRatePerMin(
                               state,
                               rig.siteId,
                               rig.level,
-                              el.symbol
+                              el.symbol,
+                              rig.moduleId
                             );
 
                             return (
@@ -1038,6 +1085,87 @@ export function WorksTab({
                             </div>
                           </div>
                         )}
+                      </div>
+
+                      {/* Rig Gear Module Slot (Crafted Foundry Compounds) */}
+                      <div className="p-2 border-2 border-[#182028] bg-[#eef5fb] space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="font-pixel text-[8px] text-[#182028]">
+                              ⚙ FOUNDRY GEAR MODULE
+                            </div>
+                            <div className="text-sm text-[#506070] leading-tight">
+                              {equippedModule ? (
+                                <>
+                                  Installed:{' '}
+                                  <strong className="text-[#0c4a1c]">
+                                    {equippedModule.name} ({equippedModule.moduleEffect.summary})
+                                  </strong>
+                                </>
+                              ) : (
+                                'Install a crafted alloy or compound to upgrade this rig.'
+                              )}
+                            </div>
+                          </div>
+
+                          {equippedModule ? (
+                            <button
+                              type="button"
+                              onClick={() => onEquipRigModule(rig.id, null)}
+                              className="retro-btn retro-btn-cream px-2 py-1 text-[7px] shrink-0"
+                            >
+                              UNEQUIP
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={onGoToFoundry}
+                              className="retro-btn retro-btn-blue px-2 py-1 text-[7px] shrink-0"
+                            >
+                              FOUNDRY ▸
+                            </button>
+                          )}
+                        </div>
+
+                        {(() => {
+                          const availableModules = COMPOUNDS.filter(
+                            (c) => (state.compounds?.[c.id] ?? 0) > 0 && c.id !== rig.moduleId
+                          );
+                          if (availableModules.length === 0) {
+                            return equippedModule ? null : (
+                              <div className="text-xs text-[#506070]">
+                                No modules in Foundry stock yet — craft Steel, Batteries, or Superconductors in the <strong>TOWN → FOUNDRY</strong> tab!
+                              </div>
+                            );
+                          }
+                          return (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                              {availableModules.map((mod) => {
+                                const avail = state.compounds?.[mod.id] ?? 0;
+                                return (
+                                  <button
+                                    key={mod.id}
+                                    type="button"
+                                    onClick={() => onEquipRigModule(rig.id, mod.id)}
+                                    className="p-1.5 bg-[#f8f7ee] hover:bg-[#e6faea] border-2 border-[#182028] flex items-center gap-2 text-left cursor-pointer transition-transform active:translate-y-0.5"
+                                  >
+                                    <div className="w-8 h-8 border border-[#182028] bg-[#182330] shrink-0 overflow-hidden">
+                                      <CompoundPixelIcon id={mod.id} className="w-full h-full" />
+                                    </div>
+                                    <div className="min-w-0 flex-1 leading-tight">
+                                      <div className="font-pixel text-[7px] text-[#182028] truncate">
+                                        {mod.name} (x{avail})
+                                      </div>
+                                      <div className="text-xs font-bold text-[#1c8a3b]">
+                                        {mod.moduleEffect.summary}
+                                      </div>
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
                   )}
@@ -1287,7 +1415,7 @@ export function WorksTab({
                 const renderShopRigCard = (site: SiteDef, missingSymbols?: string[]) => {
                   const ownedCount = getRigsBySite(state, site.id).length;
                   const atCap = ownedCount >= site.maxRigs;
-                  const cost = getBuyRigCost(site.id, ownedCount);
+                  const cost = getEffectiveBuyRigCost(state, site.id, ownedCount);
                   const canBuy = !atCap && canAffordCost(state, cost);
                   const compatible = ELEMENTS_BY_SITE[site.id] ?? [];
                   const collectedHere = compatible.filter((e) =>

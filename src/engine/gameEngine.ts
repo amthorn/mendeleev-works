@@ -1,5 +1,9 @@
 import { ELEMENTS, ELEMENT_BY_SYMBOL, ELEMENTS_BY_SITE } from '../data/elements';
 import {
+  COMPOUND_BY_ID,
+  LANDMARK_BY_ID,
+} from '../data/foundryConfig';
+import {
   BASE_POWER_CAPACITY_MW,
   CONTRACT_TEMPLATES,
   POWER_PER_FISSION_MW,
@@ -12,9 +16,11 @@ import {
   getRigLevelUpCost,
 } from '../data/gameConfig';
 import type {
+  CompoundId,
   ElementDef,
   ElementHistoryPoint,
   GameState,
+  LandmarkId,
   MarketEntry,
   MunicipalContract,
   OfflineReport,
@@ -28,7 +34,7 @@ export const SAVE_STORAGE_KEY = 'mendeleev_municipal_works_v1';
 export const MARKET_TICK_MS = 15_000;
 export const MAX_HISTORY_POINTS = 48;
 export const OFFLINE_SUMMARY_THRESHOLD_SEC = 180; // Show summary modal after 3+ minutes inactive
-const SAVE_VERSION = 3;
+const SAVE_VERSION = 4;
 
 const LEGACY_SITE_MAP: Record<string, SiteId> = {
   quarry: 'surface_quarry',
@@ -37,6 +43,117 @@ const LEGACY_SITE_MAP: Record<string, SiteId> = {
   deep_drill: 'titanium_bore',
   accelerator: 'isotope_breeder',
 };
+
+/* ==================== LANDMARK & MODULE PERK HELPERS ==================== */
+
+export function hasLandmark(state: GameState, id: LandmarkId): boolean {
+  return Array.isArray(state.landmarks) && state.landmarks.includes(id);
+}
+
+export function getLandmarkBonusPowerMW(state: GameState): number {
+  return (
+    (hasLandmark(state, 'battery_bank') ? 250 : 0) +
+    (hasLandmark(state, 'tokamak_dome') ? 600 : 0)
+  );
+}
+
+export function getLandmarkGlobalSpeedMultiplier(state: GameState): number {
+  return (
+    1 +
+    (hasLandmark(state, 'water_tower') ? 0.1 : 0) +
+    (hasLandmark(state, 'tokamak_dome') ? 0.25 : 0)
+  );
+}
+
+export function getLandmarkPowerSavingsFactor(state: GameState): number {
+  return hasLandmark(state, 'cryo_observatory') ? 0.85 : 1;
+}
+
+export function getLandmarkHeatFactor(state: GameState): number {
+  return hasLandmark(state, 'cryo_observatory') ? 0.75 : 1;
+}
+
+export function getLandmarkRigCostMultiplier(state: GameState): number {
+  return hasLandmark(state, 'titanium_bridge') ? 0.88 : 1;
+}
+
+export function getMarketMaxMultiplier(state: GameState): number {
+  return hasLandmark(state, 'optic_spire') ? 1.85 : 1.6;
+}
+
+export function getRigModuleSpeedMultiplier(moduleId?: CompoundId | null): number {
+  if (!moduleId) return 1;
+  return 1 + (COMPOUND_BY_ID[moduleId]?.moduleEffect.speedBonus ?? 0);
+}
+
+export function getRigModulePowerFactor(moduleId?: CompoundId | null): number {
+  if (!moduleId) return 1;
+  return Math.max(0.4, 1 - (COMPOUND_BY_ID[moduleId]?.moduleEffect.powerSavings ?? 0));
+}
+
+export function getRigModuleAutoSellMultiplier(moduleId?: CompoundId | null): number {
+  if (!moduleId) return 1;
+  return 1 + (COMPOUND_BY_ID[moduleId]?.moduleEffect.autoSellBonus ?? 0);
+}
+
+export function getEffectiveBuyRigCost(
+  state: GameState,
+  siteId: SiteId,
+  existingCountOfSite: number
+): ResourceCost {
+  const base = getBuyRigCost(siteId, existingCountOfSite);
+  const mult = getLandmarkRigCostMultiplier(state);
+  if (mult === 1 || !base.cash) return base;
+  return {
+    ...base,
+    cash: Math.max(1, Math.round(base.cash * mult)),
+  };
+}
+
+export function getEffectiveRigLevelUpCost(
+  state: GameState,
+  siteId: SiteId,
+  nextLevel: number
+): ResourceCost {
+  const base = getRigLevelUpCost(siteId, nextLevel);
+  const mult = getLandmarkRigCostMultiplier(state);
+  if (mult === 1 || !base.cash) return base;
+  return {
+    ...base,
+    cash: Math.max(1, Math.round(base.cash * mult)),
+  };
+}
+
+export function getCompoundSellPrice(state: GameState, compoundId: CompoundId): number {
+  const def = COMPOUND_BY_ID[compoundId];
+  if (!def) return 1;
+  const mintMult = hasLandmark(state, 'assay_mint') ? 1.3 : 1;
+  return Math.max(1, Math.round(def.baseSellValue * getCashYieldMultiplier(state) * mintMult));
+}
+
+export function getCompoundCraftCost(compoundId: CompoundId, qty = 1): ResourceCost {
+  const def = COMPOUND_BY_ID[compoundId];
+  const count = Math.max(1, Math.floor(qty));
+  const elements: Record<string, number> = {};
+  for (const [sym, amt] of Object.entries(def.ingredients)) {
+    elements[sym] = amt * count;
+  }
+  return {
+    cash: def.craftCash * count,
+    elements,
+  };
+}
+
+export function getMaxCraftableCompound(state: GameState, compoundId: CompoundId): number {
+  const def = COMPOUND_BY_ID[compoundId];
+  if (!def) return 0;
+  let maxQty = def.craftCash > 0 ? Math.floor(state.cash / def.craftCash) : 9999;
+  for (const [sym, req] of Object.entries(def.ingredients)) {
+    if (req <= 0) continue;
+    maxQty = Math.min(maxQty, Math.floor((state.inventory[sym] ?? 0) / req));
+  }
+  return Math.max(0, maxQty);
+}
 
 /**
  * Every rig type has at most 4 compatible elements, all available immediately from Level 1.
@@ -64,7 +181,8 @@ export function getMaxPowerMW(state: GameState): number {
     (state.upgrades.generators ?? 0) * POWER_PER_GENERATOR_MW +
     (state.upgrades.geothermal_plants ?? 0) * POWER_PER_GEOTHERMAL_MW +
     (state.upgrades.fission_reactors ?? 0) * POWER_PER_FISSION_MW +
-    (state.upgrades.fusion_reactors ?? 0) * POWER_PER_FUSION_MW
+    (state.upgrades.fusion_reactors ?? 0) * POWER_PER_FUSION_MW +
+    getLandmarkBonusPowerMW(state)
   );
 }
 
@@ -75,16 +193,19 @@ export function getTransmissionSavingsFactor(state: GameState): number {
 export function getRigPowerMW(state: GameState, rig: OwnedRig): number {
   const site = SITE_BY_ID[rig.siteId];
   const raw = site.basePowerMW + (rig.level - 1) * site.powerPerLevelMW;
-  return Math.max(1, Math.round(raw * getTransmissionSavingsFactor(state)));
+  const factor =
+    getTransmissionSavingsFactor(state) *
+    getLandmarkPowerSavingsFactor(state) *
+    getRigModulePowerFactor(rig.moduleId);
+  return Math.max(1, Math.round(raw * factor));
 }
 
 export function getUsedPowerMW(state: GameState): number {
-  let raw = 0;
+  let total = 0;
   for (const rig of state.rigs) {
-    const site = SITE_BY_ID[rig.siteId];
-    raw += site.basePowerMW + (rig.level - 1) * site.powerPerLevelMW;
+    total += getRigPowerMW(state, rig);
   }
-  return Math.max(0, Math.round(raw * getTransmissionSavingsFactor(state)));
+  return Math.max(0, total);
 }
 
 export function getPowerEfficiency(state: GameState): number {
@@ -95,7 +216,9 @@ export function getPowerEfficiency(state: GameState): number {
 }
 
 export function getCashYieldMultiplier(state: GameState): number {
-  return 1 + state.upgrades.transmission * 0.15;
+  const base = 1 + state.upgrades.transmission * 0.15;
+  const landmarkMult = hasLandmark(state, 'neon_district') ? 1.15 : 1;
+  return base * landmarkMult;
 }
 
 /**
@@ -123,17 +246,20 @@ export function getRigCycleSecForElement(
   state: GameState,
   siteId: SiteId,
   level: number,
-  symbol: string
+  symbol: string,
+  moduleId?: CompoundId | null
 ): number {
   const site = SITE_BY_ID[siteId];
   const drillFactor = Math.max(0.45, 1 - state.upgrades.drills * 0.09);
   const levelSpeed = getRigLevelSpeedMultiplier(level);
   const elementFactor = getElementCycleFactor(symbol);
   const powerEff = getPowerEfficiency(state);
+  const landmarkSpeed = getLandmarkGlobalSpeedMultiplier(state);
+  const moduleSpeed = getRigModuleSpeedMultiplier(moduleId);
   return Math.max(
-    4.5,
+    3.5,
     (site.baseCycleSec * MINING_PACE_MULTIPLIER * elementFactor * drillFactor) /
-      (levelSpeed * powerEff)
+      (levelSpeed * powerEff * landmarkSpeed * moduleSpeed)
   );
 }
 
@@ -156,15 +282,16 @@ export function getElementMiningRatePerMin(
   state: GameState,
   siteId: SiteId,
   level: number,
-  symbol: string
+  symbol: string,
+  moduleId?: CompoundId | null
 ): number {
-  const cycleSec = getRigCycleSecForElement(state, siteId, level, symbol);
+  const cycleSec = getRigCycleSecForElement(state, siteId, level, symbol, moduleId);
   const avgYield = getExpectedYieldPerCycle(state, siteId);
   return (60 / cycleSec) * avgYield;
 }
 
 export function getRigCycleSec(state: GameState, rig: OwnedRig): number {
-  return getRigCycleSecForElement(state, rig.siteId, rig.level, rig.targetSymbol);
+  return getRigCycleSecForElement(state, rig.siteId, rig.level, rig.targetSymbol, rig.moduleId);
 }
 
 export function getElementMarketPrice(state: GameState, symbol: string): number {
@@ -182,7 +309,7 @@ export function getCombinedMiningRatePerMin(state: GameState, symbol: string): n
   for (const rig of state.rigs) {
     if (rig.targetSymbol !== symbol) continue;
     if (isAcceleratorSite(rig.siteId) && state.acceleratorOverheated) continue;
-    total += getElementMiningRatePerMin(state, rig.siteId, rig.level, symbol);
+    total += getElementMiningRatePerMin(state, rig.siteId, rig.level, symbol, rig.moduleId);
   }
   return total;
 }
@@ -232,6 +359,11 @@ export function canAffordCost(state: GameState, cost: ResourceCost): boolean {
       if ((state.inventory[sym] ?? 0) < req) return false;
     }
   }
+  if (cost.compounds) {
+    for (const [cid, req] of Object.entries(cost.compounds)) {
+      if (req && (state.compounds?.[cid as CompoundId] ?? 0) < req) return false;
+    }
+  }
   if (cost.minUpgrade) {
     if (state.upgrades[cost.minUpgrade.id] < cost.minUpgrade.level) return false;
   }
@@ -248,10 +380,19 @@ export function deductCost(state: GameState, cost: ResourceCost): GameState {
       nextInv[sym] = Math.max(0, (nextInv[sym] ?? 0) - req);
     }
   }
+  const nextCompounds: Partial<Record<CompoundId, number>> = { ...(state.compounds ?? {}) };
+  if (cost.compounds) {
+    for (const [cid, req] of Object.entries(cost.compounds)) {
+      if (!req) continue;
+      const key = cid as CompoundId;
+      nextCompounds[key] = Math.max(0, (nextCompounds[key] ?? 0) - req);
+    }
+  }
   return {
     ...state,
     cash: Math.max(0, state.cash - (cost.cash ?? 0)),
     inventory: nextInv,
+    compounds: nextCompounds,
   };
 }
 
@@ -269,14 +410,16 @@ function createInitialMarket(): Record<string, MarketEntry> {
 }
 
 export function tickMarket(
-  current: Record<string, MarketEntry>
+  current: Record<string, MarketEntry>,
+  maxMult = 1.6
 ): Record<string, MarketEntry> {
   const next: Record<string, MarketEntry> = {};
+  const center = maxMult > 1.6 ? 1.14 : 1.08;
   for (const el of ELEMENTS) {
     const prev = current[el.symbol]?.multiplier ?? 1.0;
-    const pull = (1.08 - prev) * 0.22;
-    const swing = (Math.random() - 0.5) * 0.36;
-    const raw = Math.min(1.6, Math.max(0.7, prev + pull + swing));
+    const pull = (center - prev) * 0.22;
+    const swing = (Math.random() - 0.5) * (maxMult > 1.6 ? 0.44 : 0.36);
+    const raw = Math.min(maxMult, Math.max(0.7, prev + pull + swing));
     const multiplier = Number(raw.toFixed(2));
     const diff = multiplier - prev;
     const trend: MarketEntry['trend'] =
@@ -370,6 +513,7 @@ export function createInitialState(now = Date.now()): GameState {
     progressSec: 0,
     autoSell: DEFAULT_NEW_RIG_AUTO_SELL,
     autoSellThreshold: DEFAULT_NEW_RIG_AUTO_SELL_THRESHOLD,
+    moduleId: null,
     lastYield: null,
   };
 
@@ -377,7 +521,10 @@ export function createInitialState(now = Date.now()): GameState {
     version: SAVE_VERSION,
     cash: 50,
     inventory: {},
+    compounds: {},
+    landmarks: [],
     discovered: [],
+    completionCelebrated: false,
     rigs: [starterRig],
     upgrades: {
       generators: 0,
@@ -402,6 +549,7 @@ export function createInitialState(now = Date.now()): GameState {
       totalElementsSold: 0,
       totalHarvests: 0,
       contractsCompleted: 0,
+      compoundsCrafted: 0,
       playTimeSec: 0,
       reputation: 0,
       lastOfflineSummary: null,
@@ -529,7 +677,8 @@ function splitRigHarvestForAutoSell(
   const toStore = Math.min(amount, needed);
   const toSell = amount - toStore;
   const price = unitPriceOverride ?? getElementMarketPrice(state, symbol);
-  const cashEarned = toSell > 0 ? price * toSell : 0;
+  const moduleMult = getRigModuleAutoSellMultiplier(rig.moduleId);
+  const cashEarned = toSell > 0 ? Math.max(1, Math.round(price * toSell * moduleMult)) : 0;
   return { toStore, toSell, cashEarned };
 }
 
@@ -560,7 +709,8 @@ export function stepGame(state: GameState, deltaSec: number, now = Date.now()): 
       accelHeat = Math.max(0, accelHeat - deltaSec * (9 + state.upgrades.cryo * 2.4));
       if (accelHeat <= 20) accelOverheated = false;
     } else {
-      const heatGen = accelRigs.reduce((sum, r) => sum + 1.2 + r.level * 0.35, 0);
+      const heatGen =
+        accelRigs.reduce((sum, r) => sum + 1.2 + r.level * 0.35, 0) * getLandmarkHeatFactor(state);
       const heatCool = state.upgrades.cryo * 2.4;
       accelHeat = Math.min(100, Math.max(0, accelHeat + (heatGen - heatCool) * deltaSec));
       if (accelHeat >= 100) accelOverheated = true;
@@ -640,7 +790,7 @@ export function stepGame(state: GameState, deltaSec: number, now = Date.now()): 
   let nextMarketTickAt = state.marketNextTickAt;
   let marketTicked = false;
   if (now >= state.marketNextTickAt) {
-    nextMarket = tickMarket(state.market);
+    nextMarket = tickMarket(state.market, getMarketMaxMultiplier(state));
     nextMarketTickAt = now + MARKET_TICK_MS;
     marketTicked = true;
   }
@@ -864,7 +1014,7 @@ export function buyNewRig(
   const existingOfSite = getRigsBySite(state, siteId);
   if (existingOfSite.length >= def.maxRigs) return null;
 
-  const cost = getBuyRigCost(siteId, existingOfSite.length);
+  const cost = getEffectiveBuyRigCost(state, siteId, existingOfSite.length);
   if (!canAffordCost(state, cost)) return null;
 
   const compatible = getCompatibleElements(siteId);
@@ -885,6 +1035,7 @@ export function buyNewRig(
     progressSec: 0,
     autoSell: DEFAULT_NEW_RIG_AUTO_SELL,
     autoSellThreshold: DEFAULT_NEW_RIG_AUTO_SELL_THRESHOLD,
+    moduleId: null,
     lastYield: null,
   };
 
@@ -905,13 +1056,135 @@ export function levelUpRig(state: GameState, rigId: string): GameState | null {
   if (rig.level >= def.maxLevel) return null;
 
   const nextLevel = rig.level + 1;
-  const cost = getRigLevelUpCost(rig.siteId, nextLevel);
+  const cost = getEffectiveRigLevelUpCost(state, rig.siteId, nextLevel);
   if (!canAffordCost(state, cost)) return null;
 
   const paid = deductCost(state, cost);
   return {
     ...paid,
     rigs: paid.rigs.map((r) => (r.id === rigId ? { ...r, level: nextLevel } : r)),
+  };
+}
+
+export function craftCompound(
+  state: GameState,
+  compoundId: CompoundId,
+  qtyRequested = 1
+): { nextState: GameState; crafted: number } | null {
+  const maxCraft = getMaxCraftableCompound(state, compoundId);
+  const crafted = Math.min(maxCraft, Math.max(0, Math.floor(qtyRequested)));
+  if (crafted <= 0) return null;
+
+  const cost = getCompoundCraftCost(compoundId, crafted);
+  if (!canAffordCost(state, cost)) return null;
+
+  const paid = deductCost(state, cost);
+  const nextCompounds: Partial<Record<CompoundId, number>> = {
+    ...(paid.compounds ?? {}),
+    [compoundId]: (paid.compounds?.[compoundId] ?? 0) + crafted,
+  };
+
+  return {
+    nextState: {
+      ...paid,
+      compounds: nextCompounds,
+      stats: {
+        ...paid.stats,
+        compoundsCrafted: (paid.stats.compoundsCrafted ?? 0) + crafted,
+      },
+    },
+    crafted,
+  };
+}
+
+export function sellCompound(
+  state: GameState,
+  compoundId: CompoundId,
+  qtyRequested = 1
+): { nextState: GameState; sold: number; earned: number } | null {
+  const owned = state.compounds?.[compoundId] ?? 0;
+  const sold = Math.min(owned, Math.max(0, Math.floor(qtyRequested)));
+  if (sold <= 0) return null;
+
+  const unitPrice = getCompoundSellPrice(state, compoundId);
+  const earned = unitPrice * sold;
+  return {
+    nextState: {
+      ...state,
+      cash: state.cash + earned,
+      compounds: {
+        ...(state.compounds ?? {}),
+        [compoundId]: owned - sold,
+      },
+      stats: {
+        ...state.stats,
+        totalCashEarned: state.stats.totalCashEarned + earned,
+      },
+    },
+    sold,
+    earned,
+  };
+}
+
+export function equipRigModule(
+  state: GameState,
+  rigId: string,
+  moduleId: CompoundId | null
+): GameState | null {
+  const rig = state.rigs.find((r) => r.id === rigId);
+  if (!rig) return null;
+  const current = rig.moduleId ?? null;
+  if (current === moduleId) return state;
+
+  const nextCompounds: Partial<Record<CompoundId, number>> = { ...(state.compounds ?? {}) };
+
+  if (moduleId !== null) {
+    if (!COMPOUND_BY_ID[moduleId]) return null;
+    const avail = nextCompounds[moduleId] ?? 0;
+    if (avail < 1) return null;
+    nextCompounds[moduleId] = avail - 1;
+  }
+
+  // Refund previously installed module back into compound stockpile so players can freely swap
+  if (current !== null && COMPOUND_BY_ID[current]) {
+    nextCompounds[current] = (nextCompounds[current] ?? 0) + 1;
+  }
+
+  return {
+    ...state,
+    compounds: nextCompounds,
+    rigs: state.rigs.map((r) => (r.id === rigId ? { ...r, moduleId } : r)),
+  };
+}
+
+export function buildLandmark(
+  state: GameState,
+  landmarkId: LandmarkId
+): { nextState: GameState; repEarned: number } | null {
+  const def = LANDMARK_BY_ID[landmarkId];
+  if (!def) return null;
+  if (hasLandmark(state, landmarkId)) return null;
+  if (!canAffordCost(state, def.cost)) return null;
+
+  const paid = deductCost(state, def.cost);
+  return {
+    nextState: {
+      ...paid,
+      landmarks: [...(paid.landmarks ?? []), landmarkId],
+      stats: {
+        ...paid.stats,
+        reputation: paid.stats.reputation + def.reputationReward,
+      },
+    },
+    repEarned: def.reputationReward,
+  };
+}
+
+export function markCompletionCelebrated(state: GameState): GameState {
+  if (state.completionCelebrated) return state;
+  return {
+    ...state,
+    completionCelebrated: true,
   };
 }
 
@@ -1071,9 +1344,10 @@ export function calculateOfflineProgress(
   const marketTicks = Math.min(24, Math.floor(rawElapsedSec / (MARKET_TICK_MS / 1000)));
   let nextMarket = state.market;
   const multSums: Record<string, number> = {};
+  const maxMarketMult = getMarketMaxMultiplier(state);
   if (marketTicks > 0) {
     for (let t = 0; t < marketTicks; t++) {
-      nextMarket = tickMarket(nextMarket);
+      nextMarket = tickMarket(nextMarket, maxMarketMult);
       for (const el of ELEMENTS) {
         multSums[el.symbol] = (multSums[el.symbol] ?? 0) + (nextMarket[el.symbol]?.multiplier ?? 1);
       }
@@ -1092,7 +1366,8 @@ export function calculateOfflineProgress(
   const accelRigs = state.rigs.filter((r) => isAcceleratorSite(r.siteId));
   let accelDutyCycle = 1;
   if (accelRigs.length > 0) {
-    const heatGen = accelRigs.reduce((sum, r) => sum + 1.2 + r.level * 0.35, 0);
+    const heatGen =
+      accelRigs.reduce((sum, r) => sum + 1.2 + r.level * 0.35, 0) * getLandmarkHeatFactor(state);
     const heatCool = state.upgrades.cryo * 2.4;
     if (heatGen > heatCool) {
       const tHeat = 80 / (heatGen - heatCool);
@@ -1308,6 +1583,11 @@ export function parseAndValidateSave(raw: string): GameState | null {
             ? r.targetSymbol
             : compatible[0]?.symbol ?? def.defaultTarget;
 
+        const validModuleId =
+          typeof r.moduleId === 'string' && r.moduleId in COMPOUND_BY_ID
+            ? (r.moduleId as CompoundId)
+            : null;
+
         validRigs.push({
           id: typeof r.id === 'string' ? r.id : `rig_${resolved}_${count}`,
           siteId: resolved,
@@ -1320,6 +1600,7 @@ export function parseAndValidateSave(raw: string): GameState | null {
             0,
             Math.min(999_999, Math.floor(Number(r.autoSellThreshold) || 0))
           ),
+          moduleId: validModuleId,
           lastYield: null,
         });
       }
@@ -1343,6 +1624,7 @@ export function parseAndValidateSave(raw: string): GameState | null {
           progressSec: Math.max(0, Number(old.progressSec) || 0),
           autoSell: false,
           autoSellThreshold: 0,
+          moduleId: null,
           lastYield: null,
         });
       }
@@ -1373,6 +1655,25 @@ export function parseAndValidateSave(raw: string): GameState | null {
         }
       }
     }
+
+    const validCompounds: Partial<Record<CompoundId, number>> = {};
+    if (parsed.compounds && typeof parsed.compounds === 'object') {
+      for (const [cid, cnt] of Object.entries(parsed.compounds as Record<string, unknown>)) {
+        if (cid in COMPOUND_BY_ID && typeof cnt === 'number' && cnt > 0) {
+          validCompounds[cid as CompoundId] = Math.floor(cnt);
+        }
+      }
+    }
+
+    const validLandmarks: LandmarkId[] = Array.isArray(parsed.landmarks)
+      ? Array.from(
+          new Set(
+            parsed.landmarks.filter(
+              (lid): lid is LandmarkId => typeof lid === 'string' && lid in LANDMARK_BY_ID
+            )
+          )
+        )
+      : [];
 
     const mergedMarket = {
       ...fresh.market,
@@ -1421,7 +1722,10 @@ export function parseAndValidateSave(raw: string): GameState | null {
       version: SAVE_VERSION,
       cash: Math.max(0, Math.floor(parsed.cash)),
       inventory: validInventory,
+      compounds: validCompounds,
+      landmarks: validLandmarks,
       discovered: Array.from(new Set(validDiscovered)),
+      completionCelebrated: Boolean(parsed.completionCelebrated),
       rigs: validRigs,
       upgrades: mergedUpgrades,
       market: mergedMarket,

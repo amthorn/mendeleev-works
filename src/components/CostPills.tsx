@@ -1,13 +1,15 @@
 import { ELEMENT_BY_SYMBOL } from '../data/elements';
+import { COMPOUND_BY_ID } from '../data/foundryConfig';
 import { UPGRADE_BY_ID } from '../data/gameConfig';
 import { getMaxPowerMW } from '../engine/gameEngine';
-import type { GameState, ResourceCost } from '../types/game';
+import type { CompoundId, GameState, ResourceCost } from '../types/game';
 import { formatCash } from '../utils/format';
 
 interface CostPillsProps {
   cost: ResourceCost;
   state: GameState;
   onInspectElement?: (symbol: string) => void;
+  onInspectCompound?: (compoundId: CompoundId) => void;
 }
 
 const MET_CLASS =
@@ -15,7 +17,12 @@ const MET_CLASS =
 const UNMET_CLASS =
   'bg-[#eb3b49] border-[#5c0b12] text-white shadow-[inset_0_2px_0_#ff9ca4,0_2px_0_#5c0b12]';
 
-export function CostPills({ cost, state, onInspectElement }: CostPillsProps) {
+export function CostPills({
+  cost,
+  state,
+  onInspectElement,
+  onInspectCompound,
+}: CostPillsProps) {
   const maxPower = getMaxPowerMW(state);
 
   return (
@@ -60,6 +67,42 @@ export function CostPills({ cost, state, onInspectElement }: CostPillsProps) {
           return (
             <span
               key={sym}
+              className={`px-2 py-0.5 border-2 font-retro text-base font-bold ${colorClass}`}
+            >
+              {ok ? '✓ ' : '✗ '}
+              {have}/{req} {label}
+            </span>
+          );
+        })}
+
+      {cost.compounds &&
+        Object.entries(cost.compounds).map(([cid, req]) => {
+          if (!req) return null;
+          const key = cid as CompoundId;
+          const have = state.compounds?.[key] ?? 0;
+          const ok = have >= req;
+          const def = COMPOUND_BY_ID[key];
+          const label = def ? `${def.name} (${def.formula})` : cid;
+          const colorClass = ok ? MET_CLASS : UNMET_CLASS;
+
+          if (onInspectCompound) {
+            return (
+              <button
+                key={cid}
+                type="button"
+                onClick={() => onInspectCompound(key)}
+                title={`Craft ${label} in the Foundry`}
+                className={`px-2 py-0.5 border-2 font-retro text-base font-bold cursor-pointer underline decoration-dotted underline-offset-2 transition-transform active:translate-y-0.5 hover:brightness-95 ${colorClass}`}
+              >
+                {ok ? '✓ ' : '✗ '}
+                {have}/{req} {label} ▸
+              </button>
+            );
+          }
+
+          return (
+            <span
+              key={cid}
               className={`px-2 py-0.5 border-2 font-retro text-base font-bold ${colorClass}`}
             >
               {ok ? '✓ ' : '✗ '}
