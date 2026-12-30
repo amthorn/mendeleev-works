@@ -570,35 +570,37 @@ export function App() {
           </div>
 
           {/* 3 Compact Municipal HUD Readouts: Cash, Power MW, Periodic Table X/118 */}
-          <div className="grid grid-cols-3 gap-1.5">
-            <div className="bg-[#f8f7ee] border-2 border-[#182028] px-2 py-1 flex items-center gap-1.5 min-w-0 shadow-[inset_0_2px_0_#ffffff]">
+          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1fr)] gap-1.5">
+            <div className="bg-[#f8f7ee] border-2 border-[#182028] px-1.5 sm:px-2 py-1 flex items-center gap-1 sm:gap-1.5 min-w-0 shadow-[inset_0_2px_0_#ffffff]">
               <CoinIcon className="w-5 h-5 shrink-0" />
-              <span className="font-pixel text-[9px] text-[#182028] truncate">
+              <span className="font-pixel text-[8px] sm:text-[9px] text-[#182028] truncate">
                 {formatCash(state.cash)}
               </span>
             </div>
 
             <div
-              className={`border-2 border-[#182028] px-2 py-1 flex items-center gap-1.5 min-w-0 shadow-[inset_0_2px_0_#ffffff] ${
+              className={`border-2 border-[#182028] px-1.5 sm:px-2 py-1 flex items-center justify-center gap-1 sm:gap-1.5 min-w-0 shadow-[inset_0_2px_0_#ffffff] ${
                 powerOverload ? 'bg-[#ffe0e3]' : 'bg-[#f8f7ee]'
               }`}
             >
               <BoltIcon className="w-5 h-5 shrink-0" />
               <span
-                className={`font-pixel text-[9px] truncate ${
+                className={`font-pixel text-[8px] sm:text-[9px] whitespace-nowrap ${
                   powerOverload ? 'text-[#cc2936]' : 'text-[#182028]'
                 }`}
               >
-                {usedMW}/{maxMW}MW
+                {usedMW >= 10_000 || maxMW >= 10_000
+                  ? `${(usedMW / 1000).toFixed(1)}/${(maxMW / 1000).toFixed(1)}GW`
+                  : `${usedMW}/${maxMW}MW`}
               </span>
             </div>
 
             <button
               onClick={() => setActiveTab('table')}
-              className="bg-[#f8f7ee] border-2 border-[#182028] px-2 py-1 flex items-center justify-center gap-1.5 min-w-0 cursor-pointer shadow-[inset_0_2px_0_#ffffff] hover:bg-[#fff8d6]"
+              className="bg-[#f8f7ee] border-2 border-[#182028] px-1.5 sm:px-2 py-1 flex items-center justify-center gap-1 sm:gap-1.5 min-w-0 cursor-pointer shadow-[inset_0_2px_0_#ffffff] hover:bg-[#fff8d6]"
             >
               <ElementVialIcon collected className="w-5 h-5 shrink-0" />
-              <span className="font-pixel text-[9px] text-[#182028] truncate">
+              <span className="font-pixel text-[8px] sm:text-[9px] text-[#182028] truncate">
                 {state.discovered.length}/{TOTAL_ELEMENTS}
               </span>
             </button>
