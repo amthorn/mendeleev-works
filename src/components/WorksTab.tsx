@@ -1403,7 +1403,12 @@ export function WorksTab({
                 const diffRows: StatDiffRow[] = [];
                 let btnLabel = `UPGRADE TO LV.${nextLevel}`;
 
-                if (upg.id === 'generators') {
+                if (
+                  upg.id === 'generators' ||
+                  upg.id === 'geothermal_plants' ||
+                  upg.id === 'fission_reactors' ||
+                  upg.id === 'fusion_reactors'
+                ) {
                   const nextMaxMW = getMaxPowerMW(nextStatePreview);
                   const curEff = Math.round(powerEff * 100);
                   const nextEff = Math.round(getPowerEfficiency(nextStatePreview) * 100);

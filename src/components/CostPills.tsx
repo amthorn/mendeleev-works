@@ -69,9 +69,9 @@ export function CostPills({ cost, state, onInspectElement }: CostPillsProps) {
         })}
 
       {cost.minUpgrade && (() => {
-        const cur = state.upgrades[cost.minUpgrade.id];
+        const cur = state.upgrades[cost.minUpgrade.id] ?? 0;
         const ok = cur >= cost.minUpgrade.level;
-        const name = UPGRADE_BY_ID[cost.minUpgrade.id].name.split(' ')[0];
+        const name = UPGRADE_BY_ID[cost.minUpgrade.id].name;
         return (
           <span
             className={`px-2 py-0.5 border-2 font-retro text-base font-bold ${

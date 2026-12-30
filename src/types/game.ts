@@ -51,6 +51,9 @@ export type SiteId =
 
 export type UpgradeId =
   | 'generators'
+  | 'geothermal_plants'
+  | 'fission_reactors'
+  | 'fusion_reactors'
   | 'transmission'
   | 'drills'
   | 'cryo'
