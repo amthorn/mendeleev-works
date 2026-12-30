@@ -3,6 +3,7 @@ import { TOTAL_ELEMENTS } from '../data/elements';
 import { getRankForReputation } from '../data/gameConfig';
 import type { GameState } from '../types/game';
 import { formatCash, formatCount, formatDuration } from '../utils/format';
+import { telemetry } from '../utils/telemetry';
 
 interface MenuTabProps {
   state: GameState;
@@ -43,6 +44,7 @@ export function MenuTab({
   const handleExport = async () => {
     const serialized = JSON.stringify(state);
     setExportText(serialized);
+    telemetry.logUserAction('save_export', { bytes: serialized.length }, state);
     try {
       await navigator.clipboard.writeText(serialized);
       setStatusMsg('Save JSON copied to clipboard!');

@@ -40,6 +40,7 @@ import type {
   UpgradeId,
 } from '../types/game';
 import { formatCash } from '../utils/format';
+import { telemetry } from '../utils/telemetry';
 import { CostPills } from './CostPills';
 import {
   BoltIcon,
@@ -152,12 +153,17 @@ export function WorksTab({
   };
 
   const toggleRigConfigOpen = (rigId: string) => {
-    setOpenConfigRigs((prev) => ({ ...prev, [rigId]: !prev[rigId] }));
+    setOpenConfigRigs((prev) => {
+      const nextOpen = !prev[rigId];
+      telemetry.logUserAction('toggle_rig_config', { rigId, open: nextOpen }, state);
+      return { ...prev, [rigId]: nextOpen };
+    });
   };
 
   const toggleSiteCollapsed = (siteId: SiteId) => {
     setCollapsedSites((prev) => {
       const nextCollapsed = !prev[siteId];
+      telemetry.logUserAction('collapse_site_toggle', { siteId, collapsed: nextCollapsed }, state);
       const next = { ...prev, [siteId]: nextCollapsed };
       persistCollapsedSites(next);
       if (nextCollapsed) {

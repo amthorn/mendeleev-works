@@ -11,6 +11,7 @@ import {
 } from '../engine/gameEngine';
 import type { CompoundId, GameState, LandmarkId } from '../types/game';
 import { formatCash, formatCount } from '../utils/format';
+import { telemetry } from '../utils/telemetry';
 import { CostPills } from './CostPills';
 import { CompoundPixelIcon, LandmarkPixelIcon } from './PixelIcons';
 
@@ -65,7 +66,15 @@ export function TownTab({
     return () => window.clearTimeout(t);
   }, [highlightCompound]);
 
+  const handleSwitchSection = (nextSection: 'skyline' | 'foundry') => {
+    if (nextSection !== section) {
+      telemetry.logUserAction('town_section_switch', { from: section, to: nextSection }, state);
+    }
+    setSection(nextSection);
+  };
+
   const handleJumpToCompound = (compoundId: CompoundId) => {
+    telemetry.logUserAction('jump_landmark_to_compound', { compoundId }, state);
     setSection('foundry');
     setHighlightCompound(compoundId);
     window.setTimeout(() => {
@@ -101,7 +110,7 @@ export function TownTab({
       <div className="grid grid-cols-2 gap-2">
         <button
           type="button"
-          onClick={() => setSection('skyline')}
+          onClick={() => handleSwitchSection('skyline')}
           className={`retro-btn py-2.5 px-2 text-[8px] sm:text-[9px] ${
             section === 'skyline' ? 'retro-btn-gold' : 'retro-btn-cream'
           }`}
@@ -116,7 +125,7 @@ export function TownTab({
 
         <button
           type="button"
-          onClick={() => setSection('foundry')}
+          onClick={() => handleSwitchSection('foundry')}
           className={`retro-btn py-2.5 px-2 text-[8px] sm:text-[9px] ${
             section === 'foundry' ? 'retro-btn-blue' : 'retro-btn-cream'
           }`}
