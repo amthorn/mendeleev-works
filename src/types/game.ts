@@ -142,11 +142,14 @@ export interface MunicipalContract {
 export interface OfflineReport {
   elapsedSec: number;
   capped: boolean;
+  shouldShowSummary: boolean;
   elementsGained: Record<string, number>;
+  autoSoldBySymbol: Record<string, { qty: number; cash: number }>;
   newDiscoveries: string[];
   discoveryBonusEarned: number;
   autoSoldCash: number;
   autoSoldCount: number;
+  totalCashEarned: number;
   totalItems: number;
 }
 
@@ -168,6 +171,7 @@ export interface GameStats {
     timestamp: number;
     elapsedSec: number;
     totalItems: number;
+    cashEarned?: number;
   } | null;
 }
 
