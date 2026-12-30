@@ -35,7 +35,9 @@ import {
   equipRigModule,
   getEffectiveBuyRigCost,
   getMaxPowerMW,
-  getRigLevelSpeedMultiplier,
+  getRigLevelHeatFactor,
+  getRigLevelPowerFactor,
+  getRigModuleSlotCount,
   getRigsBySite,
   getUsedPowerMW,
   hasLandmark,
@@ -453,17 +455,28 @@ export function App() {
       retroAudio.playUpgrade();
       const rig = next.rigs.find((r) => r.id === rigId);
       if (rig) {
+        const mwCutPct = Math.round((1 - getRigLevelPowerFactor(rig.level)) * 100);
+        const heatCutPct = Math.round((1 - getRigLevelHeatFactor(rig.level)) * 100);
+        const slots = getRigModuleSlotCount(rig.level);
+        const unlockedNewSlot = rig.level === 3 || rig.level === 5;
         telemetry.logUserAction(
           'level_up_rig',
-          { siteId: rig.siteId, rigNumber: rig.rigNumber, newLevel: rig.level, targetSymbol: rig.targetSymbol },
+          {
+            siteId: rig.siteId,
+            rigNumber: rig.rigNumber,
+            newLevel: rig.level,
+            targetSymbol: rig.targetSymbol,
+            moduleSlots: slots,
+          },
           next
         );
         const site = SITE_BY_ID[rig.siteId];
-        const speedMult = getRigLevelSpeedMultiplier(rig.level);
+        const heatText = isAcceleratorSite(rig.siteId) ? ` • -${heatCutPct}% Heat` : '';
+        const slotText = unlockedNewSlot ? ` • ★ Unlocked Foundry Slot #${slots}!` : '';
         pushToast({
-          kind: 'upgrade',
+          kind: unlockedNewSlot ? 'discovery' : 'upgrade',
           title: `${site.shortName} #${rig.rigNumber} → Lv.${rig.level}!`,
-          subtitle: `Extraction speed boosted to ${speedMult.toFixed(2)}x.`,
+          subtitle: `-${mwCutPct}% Base MW${heatText}${slotText}`,
         });
       }
     },
@@ -730,11 +743,15 @@ export function App() {
   );
 
   const handleEquipRigModule = useCallback(
-    (rigId: string, moduleId: CompoundId | null) => {
-      const next = equipRigModule(stateRef.current, rigId, moduleId);
+    (rigId: string, slotIndex: number, moduleId: CompoundId | null) => {
+      const next = equipRigModule(stateRef.current, rigId, slotIndex, moduleId);
       if (!next) {
         retroAudio.playError();
-        telemetry.logDebug('action_rejected', { action: 'equip_rig_module', rigId, moduleId }, stateRef.current);
+        telemetry.logDebug(
+          'action_rejected',
+          { action: 'equip_rig_module', rigId, slotIndex, moduleId },
+          stateRef.current
+        );
         return;
       }
       stateRef.current = next;
@@ -745,7 +762,7 @@ export function App() {
       if (rig) {
         telemetry.logUserAction(
           moduleId ? 'equip_rig_module' : 'unequip_rig_module',
-          { siteId: rig.siteId, rigNumber: rig.rigNumber, moduleId },
+          { siteId: rig.siteId, rigNumber: rig.rigNumber, slotIndex, moduleId },
           next
         );
         const site = SITE_BY_ID[rig.siteId];
@@ -753,13 +770,13 @@ export function App() {
           const def = COMPOUND_BY_ID[moduleId];
           pushToast({
             kind: 'upgrade',
-            title: `Installed ${def.name}`,
+            title: `Slot #${slotIndex + 1}: ${def.name}`,
             subtitle: `${site.shortName} #${rig.rigNumber}: ${def.moduleEffect.summary}`,
           });
         } else {
           pushToast({
             kind: 'info',
-            title: `Module Unequipped`,
+            title: `Slot #${slotIndex + 1} Unequipped`,
             subtitle: `Returned to Foundry stockpile`,
           });
         }

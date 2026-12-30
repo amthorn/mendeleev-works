@@ -23,9 +23,15 @@ import {
   getRigBoostCost,
   getRigCycleSec,
   getRigCycleSecForElement,
-  getRigLevelSpeedMultiplier,
-  getRigModuleAutoSellMultiplier,
+  getRigActiveModules,
+  getRigHeatGenForLevel,
+  getRigHeatGenPerSec,
+  getRigLevelPowerFactor,
+  getRigModuleSlotCount,
+  getRigModules,
+  getRigModulesAutoSellMultiplier,
   getRigPowerMW,
+  getRigPowerMWForLevel,
   getRigsBySite,
   getUsedPowerMW,
   isAcceleratorSite,
@@ -67,7 +73,7 @@ interface WorksTabProps {
   onSelectRigTarget: (rigId: string, symbol: string) => void;
   onToggleRigAutoSell: (rigId: string) => void;
   onSetRigAutoSellThreshold: (rigId: string, threshold: number) => void;
-  onEquipRigModule: (rigId: string, moduleId: CompoundId | null) => void;
+  onEquipRigModule: (rigId: string, slotIndex: number, moduleId: CompoundId | null) => void;
   onLevelUpRig: (rigId: string) => void;
   onBuyRig: (siteId: SiteId, initialTarget: string) => void;
   onBuyUpgrade: (upgradeId: UpgradeId) => void;
@@ -134,6 +140,7 @@ export function WorksTab({
   const [showLockedShopRigs, setShowLockedShopRigs] = useState<boolean>(false);
   const [fleetSectorFilter, setFleetSectorFilter] = useState<'all' | SectorId>('all');
   const [openConfigRigs, setOpenConfigRigs] = useState<Record<string, boolean>>({});
+  const [selectedModuleSlot, setSelectedModuleSlot] = useState<Record<string, number>>({});
   const [shopSelectedTarget, setShopSelectedTarget] = useState<Partial<Record<SiteId, string>>>({});
   const [collapsedSites, setCollapsedSites] = useState<Partial<Record<SiteId, boolean>>>(() => {
     try {
@@ -531,6 +538,7 @@ export function WorksTab({
             >();
 
             for (const rig of rigs) {
+              const rigMods = getRigActiveModules(rig);
               const pMW = getRigPowerMW(state, rig);
               const cycleSec = getRigCycleSec(state, rig);
               const rate = getElementMiningRatePerMin(
@@ -538,7 +546,7 @@ export function WorksTab({
                 rig.siteId,
                 rig.level,
                 rig.targetSymbol,
-                rig.moduleId
+                rigMods
               );
               const pct = Math.min(100, Math.max(0, (rig.progressSec / cycleSec) * 100));
 
@@ -560,7 +568,7 @@ export function WorksTab({
                   autoSellCashPerMin +=
                     rate *
                     getElementMarketPrice(state, rig.targetSymbol) *
-                    getRigModuleAutoSellMultiplier(rig.moduleId);
+                    getRigModulesAutoSellMultiplier(rigMods);
                 } else {
                   rigStocking = true;
                   stockingCount += 1;
@@ -795,17 +803,22 @@ export function WorksTab({
 
             // ==================== EXPANDED RIG TYPE VIEW ====================
             const renderRigCard = (rig: OwnedRig, showInlineCollapse: boolean) => {
+              const rigSlots = getRigModules(rig);
+              const activeModules = getRigActiveModules(rig);
+              const slotCount = getRigModuleSlotCount(rig.level);
               const cycleSec = getRigCycleSec(state, rig);
               const ratePerMin = getElementMiningRatePerMin(
                 state,
                 rig.siteId,
                 rig.level,
                 rig.targetSymbol,
-                rig.moduleId
+                activeModules
               );
-              const speedMult = getRigLevelSpeedMultiplier(rig.level);
+              const mwCutPct = Math.round((1 - getRigLevelPowerFactor(rig.level)) * 100);
               const pct = Math.min(100, Math.max(0, (rig.progressSec / cycleSec) * 100));
               const powerMW = getRigPowerMW(state, rig);
+              const isAccelRig = isAcceleratorSite(rig.siteId);
+              const heatGenPerSec = isAccelRig ? getRigHeatGenPerSec(state, rig) : 0;
               const targetEl = ELEMENT_BY_SYMBOL[rig.targetSymbol] ?? compatible[0];
               const targetMeta = CATEGORY_META[targetEl.category];
               const targetOwned = state.inventory[targetEl.symbol] ?? 0;
@@ -816,24 +829,23 @@ export function WorksTab({
                 autoSellOn && autoSellThreshold > 0 && targetOwned < autoSellThreshold;
               const isActivelyAutoSelling = autoSellOn && !isAccumulatingForTarget;
               const estCashPerMin =
-                ratePerMin * unitPrice * getRigModuleAutoSellMultiplier(rig.moduleId);
-              const equippedModule = rig.moduleId ? COMPOUND_BY_ID[rig.moduleId] : null;
+                ratePerMin * unitPrice * getRigModulesAutoSellMultiplier(activeModules);
 
               const isMax = rig.level >= site.maxLevel;
+              const nextLevel = rig.level + 1;
               const nextCost = !isMax
-                ? getEffectiveRigLevelUpCost(state, rig.siteId, rig.level + 1)
+                ? getEffectiveRigLevelUpCost(state, rig.siteId, nextLevel)
                 : null;
               const canLevelUp = nextCost ? canAffordCost(state, nextCost) : false;
-              const nextSpeedMult = !isMax ? getRigLevelSpeedMultiplier(rig.level + 1) : speedMult;
-              const nextRatePerMin = !isMax
-                ? getElementMiningRatePerMin(
-                    state,
-                    rig.siteId,
-                    rig.level + 1,
-                    rig.targetSymbol,
-                    rig.moduleId
-                  )
-                : ratePerMin;
+              const nextPowerMW = !isMax
+                ? getRigPowerMWForLevel(state, rig.siteId, nextLevel, activeModules)
+                : powerMW;
+              const nextHeatGenPerSec =
+                !isMax && isAccelRig
+                  ? getRigHeatGenForLevel(state, rig.siteId, nextLevel)
+                  : heatGenPerSec;
+              const nextSlotCount = !isMax ? getRigModuleSlotCount(nextLevel) : slotCount;
+              const nextUnlocksSlot = !isMax && nextSlotCount > slotCount;
 
               const configOpen = Boolean(openConfigRigs[rig.id]);
               const undiscoveredCompatible = compatible.filter(
@@ -854,21 +866,27 @@ export function WorksTab({
                       <h3 className="font-pixel text-[10px] sm:text-[11px] text-[#182028] leading-relaxed break-words">
                         {site.name} #{rig.rigNumber}
                       </h3>
-                      {equippedModule && (
-                        <span
-                          title={`Equipped Module: ${equippedModule.name} (${equippedModule.moduleEffect.summary})`}
-                          className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-[#d8f5de] border border-[#0c4a1c] text-[#04240d] font-pixel text-[6px]"
-                        >
-                          ⚙ {equippedModule.formula}
-                        </span>
-                      )}
+                      {activeModules.map((modId, mIdx) => {
+                        const modDef = COMPOUND_BY_ID[modId];
+                        if (!modDef) return null;
+                        return (
+                          <span
+                            key={`${modId}_${mIdx}`}
+                            title={`Slot #${mIdx + 1}: ${modDef.name} (${modDef.moduleEffect.summary})`}
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-[#d8f5de] border border-[#0c4a1c] text-[#04240d] font-pixel text-[6px]"
+                          >
+                            ⚙ {modDef.formula}
+                          </span>
+                        );
+                      })}
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
                       <span
+                        title={`${slotCount} Foundry Module Slot${slotCount === 1 ? '' : 's'} unlocked${mwCutPct > 0 ? ` • -${mwCutPct}% Base MW` : ''}`}
                         className="font-pixel text-[8px] px-1.5 py-0.5 border-2 border-[#182028] text-white"
                         style={{ backgroundColor: site.accentColor }}
                       >
-                        LV.{rig.level} ({speedMult.toFixed(2)}x)
+                        LV.{rig.level} • {activeModules.length}/{slotCount}⚙
                       </span>
                       {showInlineCollapse && (
                         <button
@@ -1011,14 +1029,14 @@ export function WorksTab({
                               rig.siteId,
                               rig.level,
                               el.symbol,
-                              rig.moduleId
+                              activeModules
                             );
                             const elRate = getElementMiningRatePerMin(
                               state,
                               rig.siteId,
                               rig.level,
                               el.symbol,
-                              rig.moduleId
+                              activeModules
                             );
 
                             return (
@@ -1180,86 +1198,183 @@ export function WorksTab({
                         )}
                       </div>
 
-                      {/* Rig Gear Module Slot (Crafted Foundry Compounds) */}
-                      <div className="p-2 border-2 border-[#182028] bg-[#eef5fb] space-y-2">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="font-pixel text-[8px] text-[#182028]">
-                              ⚙ FOUNDRY GEAR MODULE
-                            </div>
-                            <div className="text-sm text-[#506070] leading-tight">
-                              {equippedModule ? (
-                                <>
-                                  Installed:{' '}
-                                  <strong className="text-[#0c4a1c]">
-                                    {equippedModule.name} ({equippedModule.moduleEffect.summary})
-                                  </strong>
-                                </>
-                              ) : (
-                                'Install a crafted alloy or compound to upgrade this rig.'
-                              )}
-                            </div>
-                          </div>
+                      {/* Rig Gear Module Slots (1 at Lv.1, 2 at Lv.3, 3 at Lv.5) */}
+                      {(() => {
+                        const firstEmptyIdx = rigSlots.findIndex((s) => s === null);
+                        const storedSel = selectedModuleSlot[rig.id];
+                        const activeSlotIdx =
+                          storedSel !== undefined && storedSel >= 0 && storedSel < slotCount
+                            ? storedSel
+                            : firstEmptyIdx !== -1
+                            ? firstEmptyIdx
+                            : 0;
+                        const availableModules = COMPOUNDS.filter(
+                          (c) => (state.compounds?.[c.id] ?? 0) > 0
+                        );
 
-                          {equippedModule ? (
-                            <button
-                              type="button"
-                              onClick={() => onEquipRigModule(rig.id, null)}
-                              className="retro-btn retro-btn-cream px-2 py-1 text-[7px] shrink-0"
-                            >
-                              UNEQUIP
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={onGoToFoundry}
-                              className="retro-btn retro-btn-blue px-2 py-1 text-[7px] shrink-0"
-                            >
-                              FOUNDRY ▸
-                            </button>
-                          )}
-                        </div>
-
-                        {(() => {
-                          const availableModules = COMPOUNDS.filter(
-                            (c) => (state.compounds?.[c.id] ?? 0) > 0 && c.id !== rig.moduleId
-                          );
-                          if (availableModules.length === 0) {
-                            return equippedModule ? null : (
-                              <div className="text-xs text-[#506070]">
-                                No modules in Foundry stock yet — craft Steel, Batteries, or Superconductors in the <strong>TOWN → FOUNDRY</strong> tab!
+                        return (
+                          <div className="p-2 border-2 border-[#182028] bg-[#eef5fb] space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="font-pixel text-[8px] text-[#182028]">
+                                  ⚙ FOUNDRY GEAR SLOTS ({activeModules.length}/{slotCount} USED)
+                                </div>
+                                <div className="text-xs text-[#506070] leading-tight">
+                                  Stack crafted alloys &amp; compounds — Slot 2 unlocks at Lv.3, Slot 3 at Lv.5.
+                                </div>
                               </div>
-                            );
-                          }
-                          return (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                              {availableModules.map((mod) => {
-                                const avail = state.compounds?.[mod.id] ?? 0;
+                              <button
+                                type="button"
+                                onClick={onGoToFoundry}
+                                className="retro-btn retro-btn-blue px-2 py-1 text-[7px] shrink-0"
+                              >
+                                FOUNDRY ▸
+                              </button>
+                            </div>
+
+                            {/* 3 Visual Gear Module Slots */}
+                            <div className="grid grid-cols-1 gap-1.5">
+                              {[0, 1, 2].map((slotIdx) => {
+                                const unlockLv = slotIdx === 0 ? 1 : slotIdx === 1 ? 3 : 5;
+                                const isUnlocked = slotIdx < slotCount;
+                                const installedId = isUnlocked ? rigSlots[slotIdx] : null;
+                                const installedDef = installedId ? COMPOUND_BY_ID[installedId] : null;
+                                const isSelectedSlot = isUnlocked && activeSlotIdx === slotIdx;
+
+                                if (!isUnlocked) {
+                                  return (
+                                    <div
+                                      key={slotIdx}
+                                      className="px-2 py-1.5 border-2 border-dashed border-[#8a9cb0] bg-[#dfe6ee] flex items-center justify-between gap-2 opacity-80"
+                                    >
+                                      <span className="font-pixel text-[7px] text-[#506070]">
+                                        🔒 SLOT #{slotIdx + 1}
+                                      </span>
+                                      <span className="font-pixel text-[7px] text-[#2968b8]">
+                                        UNLOCKS AT LV.{unlockLv}
+                                      </span>
+                                    </div>
+                                  );
+                                }
+
                                 return (
-                                  <button
-                                    key={mod.id}
-                                    type="button"
-                                    onClick={() => onEquipRigModule(rig.id, mod.id)}
-                                    className="p-1.5 bg-[#f8f7ee] hover:bg-[#e6faea] border-2 border-[#182028] flex items-center gap-2 text-left cursor-pointer transition-transform active:translate-y-0.5"
+                                  <div
+                                    key={slotIdx}
+                                    onClick={() =>
+                                      setSelectedModuleSlot((prev) => ({
+                                        ...prev,
+                                        [rig.id]: slotIdx,
+                                      }))
+                                    }
+                                    role="button"
+                                    tabIndex={0}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter' || e.key === ' ') {
+                                        e.preventDefault();
+                                        setSelectedModuleSlot((prev) => ({
+                                          ...prev,
+                                          [rig.id]: slotIdx,
+                                        }));
+                                      }
+                                    }}
+                                    className={`px-2 py-1.5 border-2 flex items-center justify-between gap-2 cursor-pointer ${
+                                      isSelectedSlot
+                                        ? 'bg-[#fffbe6] border-[#2968b8] shadow-[inset_0_0_0_1px_#2968b8]'
+                                        : 'bg-[#f8f7ee] border-[#182028]'
+                                    }`}
                                   >
-                                    <div className="w-8 h-8 border border-[#182028] bg-[#182330] shrink-0 overflow-hidden">
-                                      <CompoundPixelIcon id={mod.id} className="w-full h-full" />
-                                    </div>
-                                    <div className="min-w-0 flex-1 leading-tight">
-                                      <div className="font-pixel text-[7px] text-[#182028] truncate">
-                                        {mod.name} (x{avail})
+                                    {installedDef ? (
+                                      <div className="flex items-center gap-2 min-w-0">
+                                        <div className="w-7 h-7 border border-[#182028] bg-[#182330] shrink-0 overflow-hidden">
+                                          <CompoundPixelIcon
+                                            id={installedDef.id}
+                                            className="w-full h-full"
+                                          />
+                                        </div>
+                                        <div className="min-w-0 leading-tight">
+                                          <div className="font-pixel text-[7px] text-[#182028] truncate">
+                                            SLOT #{slotIdx + 1}: {installedDef.name}
+                                          </div>
+                                          <div className="text-xs font-bold text-[#0c4a1c]">
+                                            {installedDef.moduleEffect.summary}
+                                          </div>
+                                        </div>
                                       </div>
-                                      <div className="text-xs font-bold text-[#1c8a3b]">
-                                        {mod.moduleEffect.summary}
+                                    ) : (
+                                      <div className="min-w-0 leading-tight">
+                                        <div className="font-pixel text-[7px] text-[#2968b8]">
+                                          {isSelectedSlot ? '▶ ' : ''}SLOT #{slotIdx + 1}: EMPTY
+                                        </div>
+                                        <div className="text-xs text-[#506070]">
+                                          {isSelectedSlot
+                                            ? 'Tap a Foundry module below to install'
+                                            : 'Tap to select this slot'}
+                                        </div>
                                       </div>
-                                    </div>
-                                  </button>
+                                    )}
+
+                                    {installedDef ? (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          onEquipRigModule(rig.id, slotIdx, null);
+                                        }}
+                                        className="retro-btn retro-btn-cream px-2 py-1 text-[7px] shrink-0"
+                                      >
+                                        UNEQUIP
+                                      </button>
+                                    ) : (
+                                      <span className="font-pixel text-[6px] px-1.5 py-0.5 bg-[#e7e5d6] border border-[#182028] text-[#182028] shrink-0">
+                                        {isSelectedSlot ? 'ACTIVE' : 'SELECT'}
+                                      </span>
+                                    )}
+                                  </div>
                                 );
                               })}
                             </div>
-                          );
-                        })()}
-                      </div>
+
+                            {availableModules.length === 0 ? (
+                              <div className="text-xs text-[#506070]">
+                                No spare modules in Foundry stock — craft Steel, Batteries, Tungsten-Carbide, or Superconductors in <strong>TOWN → FOUNDRY</strong>!
+                              </div>
+                            ) : (
+                              <div className="space-y-1">
+                                <div className="font-pixel text-[6px] text-[#506070]">
+                                  TAP TO INSTALL INTO SLOT #{activeSlotIdx + 1}:
+                                </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                  {availableModules.map((mod) => {
+                                    const avail = state.compounds?.[mod.id] ?? 0;
+                                    return (
+                                      <button
+                                        key={mod.id}
+                                        type="button"
+                                        onClick={() =>
+                                          onEquipRigModule(rig.id, activeSlotIdx, mod.id)
+                                        }
+                                        className="p-1.5 bg-[#f8f7ee] hover:bg-[#e6faea] border-2 border-[#182028] flex items-center gap-2 text-left cursor-pointer transition-transform active:translate-y-0.5"
+                                      >
+                                        <div className="w-8 h-8 border border-[#182028] bg-[#182330] shrink-0 overflow-hidden">
+                                          <CompoundPixelIcon id={mod.id} className="w-full h-full" />
+                                        </div>
+                                        <div className="min-w-0 flex-1 leading-tight">
+                                          <div className="font-pixel text-[7px] text-[#182028] truncate">
+                                            {mod.name} (x{avail})
+                                          </div>
+                                          <div className="text-xs font-bold text-[#1c8a3b]">
+                                            {mod.moduleEffect.summary}
+                                          </div>
+                                        </div>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
 
@@ -1295,10 +1410,13 @@ export function WorksTab({
                     </div>
                   </div>
 
-                  {/* Boost (Costs Cash) & Speed-Only Upgrade Buttons */}
+                  {/* Boost (Costs Cash) & Efficiency / Module-Slot Upgrade Buttons */}
                   {(() => {
                     const boostCost = getRigBoostCost(state, rig);
                     const canBoost = isOverheated || state.cash >= boostCost;
+                    const upgradeBtnLabel = nextUnlocksSlot
+                      ? `LV.${nextLevel} (+SLOT #${nextSlotCount}!)`
+                      : `LV.${nextLevel} (-MW${isAccelRig ? ' • -HEAT' : ''})`;
                     return (
                       <div className="mt-2.5 grid grid-cols-2 gap-2">
                         <button
@@ -1318,8 +1436,8 @@ export function WorksTab({
                         </button>
 
                         {isMax ? (
-                          <div className="flex items-center justify-center border-2 border-[#182028] bg-[#e7e5d6] font-pixel text-[8px] text-[#99610b]">
-                            ★ MAX SPEED ({speedMult.toFixed(2)}x) ★
+                          <div className="flex items-center justify-center border-2 border-[#0c4a1c] bg-[#d8f5de] font-pixel text-[8px] text-[#04240d] px-1 text-center">
+                            ✓ MAX LV.{site.maxLevel} ({slotCount} SLOTS)
                           </div>
                         ) : (
                           <button
@@ -1329,7 +1447,7 @@ export function WorksTab({
                               canLevelUp ? 'retro-btn-gold' : 'retro-btn-cream'
                             }`}
                           >
-                            SPEED LV.{rig.level + 1} ({nextSpeedMult.toFixed(2)}x)
+                            {upgradeBtnLabel}
                           </button>
                         )}
                       </div>
@@ -1338,12 +1456,28 @@ export function WorksTab({
 
                   {nextCost && (
                     <div className="mt-2.5 pt-2 border-t-2 border-dashed border-[#9aa7b8]">
-                      <div className="text-sm text-[#506070] mb-1">
-                        Speed Upgrade (Lv.{rig.level + 1}):{' '}
-                        <strong className="text-[#1c8a3b]">
-                          {formatRate(ratePerMin)} → {formatRate(nextRatePerMin)}
-                        </strong>{' '}
-                        on {targetEl.symbol} (+35% base speed)
+                      <div className="text-sm text-[#506070] mb-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span>
+                          Lv.{nextLevel} Efficiency:{' '}
+                          <strong className="text-[#1c8a3b]">
+                            {powerMW} MW → {nextPowerMW} MW
+                          </strong>{' '}
+                          (-12% base MW)
+                        </span>
+                        {isAccelRig && (
+                          <span>
+                            • Heat:{' '}
+                            <strong className="text-[#2968b8]">
+                              {heatGenPerSec.toFixed(2)}/s → {nextHeatGenPerSec.toFixed(2)}/s
+                            </strong>{' '}
+                            (-15%)
+                          </span>
+                        )}
+                        {nextUnlocksSlot && (
+                          <span className="px-1.5 py-0.5 bg-[#d8f5de] border border-[#0c4a1c] text-[#04240d] font-pixel text-[7px]">
+                            ★ UNLOCKS FOUNDRY SLOT #{nextSlotCount}!
+                          </span>
+                        )}
                       </div>
                       <CostPills
                         cost={nextCost}

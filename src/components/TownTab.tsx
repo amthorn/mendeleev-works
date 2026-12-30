@@ -7,6 +7,7 @@ import {
   getCompoundCraftCost,
   getCompoundSellPrice,
   getMaxCraftableCompound,
+  getRigActiveModules,
   hasLandmark,
 } from '../engine/gameEngine';
 import type { CompoundId, GameState, LandmarkId } from '../types/game';
@@ -96,11 +97,11 @@ export function TownTab({
     (c) => getMaxCraftableCompound(state, c.id) > 0
   ).length;
 
-  // Count how many of each compound are currently equipped on owned rigs
+  // Count how many of each compound are currently equipped across all rig module slots
   const equippedCounts: Partial<Record<CompoundId, number>> = {};
   for (const rig of state.rigs) {
-    if (rig.moduleId) {
-      equippedCounts[rig.moduleId] = (equippedCounts[rig.moduleId] ?? 0) + 1;
+    for (const modId of getRigActiveModules(rig)) {
+      equippedCounts[modId] = (equippedCounts[modId] ?? 0) + 1;
     }
   }
 

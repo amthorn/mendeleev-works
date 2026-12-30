@@ -171,7 +171,8 @@ export interface OwnedRig {
   progressSec: number;
   autoSell?: boolean;
   autoSellThreshold?: number;
-  moduleId?: CompoundId | null;
+  moduleId?: CompoundId | null; // Legacy single-slot field (migrated into modules[])
+  modules?: (CompoundId | null)[]; // Up to 3 Foundry Gear Module slots (1 at Lv.1, 2 at Lv.3, 3 at Lv.5)
   lastYield: {
     symbol: string;
     amount: number;
