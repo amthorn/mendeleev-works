@@ -36,8 +36,10 @@ const AUTO_SELL_PRESETS = [0, 10, 25, 50, 100];
 interface WorksTabProps {
   mode: 'rigs' | 'shop';
   state: GameState;
-  shopFocus: { siteId: SiteId; symbol: string } | null;
+  shopFocus: { siteId: SiteId; symbol: string; nonce: number } | null;
+  rigFocus: { rigId: string; siteId: SiteId; nonce: number } | null;
   onClearShopFocus: () => void;
+  onClearRigFocus: () => void;
   onGoToShop: (initialSection?: 'rigs' | 'utilities') => void;
   onGoToRigs: () => void;
   onBoostRig: (rigId: string) => void;
@@ -61,7 +63,9 @@ export function WorksTab({
   mode,
   state,
   shopFocus,
+  rigFocus,
   onClearShopFocus,
+  onClearRigFocus,
   onGoToShop,
   onGoToRigs,
   onBoostRig,
@@ -118,21 +122,64 @@ export function WorksTab({
     });
   };
 
-  // Jump directly to the exact rig & pre-select the exact element when opened from ElementModal
+  // Scroll directly to the exact rig in the full Shop list & pre-select the element
   useEffect(() => {
-    if (shopFocus) {
-      const site = SITE_BY_ID[shopFocus.siteId];
-      setShopSection('rigs');
-      if (site) {
-        setShopFilter(site.sector);
-        setShopSelectedTarget((prev) => ({
-          ...prev,
-          [shopFocus.siteId]: shopFocus.symbol,
-        }));
-      }
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-  }, [shopFocus]);
+    if (!shopFocus || mode !== 'shop') return;
+    setShopSection('rigs');
+    setShopFilter('all');
+    setShopSelectedTarget((prev) => ({
+      ...prev,
+      [shopFocus.siteId]: shopFocus.symbol,
+    }));
+
+    let innerRaf = 0;
+    const outerRaf = window.requestAnimationFrame(() => {
+      innerRaf = window.requestAnimationFrame(() => {
+        const el = document.getElementById(`shop-rig-${shopFocus.siteId}`);
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+    });
+
+    const clearTimer = window.setTimeout(() => {
+      onClearShopFocus();
+    }, 3500);
+
+    return () => {
+      window.cancelAnimationFrame(outerRaf);
+      window.cancelAnimationFrame(innerRaf);
+      window.clearTimeout(clearTimer);
+    };
+  }, [shopFocus, mode, onClearShopFocus]);
+
+  // Expand rig type if collapsed & scroll directly to the exact owned rig card
+  useEffect(() => {
+    if (!rigFocus || mode !== 'rigs') return;
+    setFleetSectorFilter('all');
+    setCollapsedSites((prev) => {
+      if (!prev[rigFocus.siteId]) return prev;
+      const next = { ...prev, [rigFocus.siteId]: false };
+      persistCollapsedSites(next);
+      return next;
+    });
+
+    let innerRaf = 0;
+    const outerRaf = window.requestAnimationFrame(() => {
+      innerRaf = window.requestAnimationFrame(() => {
+        const el = document.getElementById(`rig-card-${rigFocus.rigId}`);
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+    });
+
+    const clearTimer = window.setTimeout(() => {
+      onClearRigFocus();
+    }, 3500);
+
+    return () => {
+      window.cancelAnimationFrame(outerRaf);
+      window.cancelAnimationFrame(innerRaf);
+      window.clearTimeout(clearTimer);
+    };
+  }, [rigFocus, mode, onClearRigFocus]);
 
   const usedMW = getUsedPowerMW(state);
   const maxMW = getMaxPowerMW(state);
@@ -180,16 +227,14 @@ export function WorksTab({
     if (collapsed) setOpenConfigRigs({});
   };
 
-  const visibleShopSites = shopFocus
-    ? [SITE_BY_ID[shopFocus.siteId]].filter(Boolean)
-    : SITES.filter((site) => {
-        if (shopFilter === 'all') return true;
-        if (shopFilter === 'affordable') {
-          const owned = getRigsBySite(state, site.id).length;
-          return owned < site.maxRigs && canAffordCost(state, getBuyRigCost(site.id, owned));
-        }
-        return site.sector === shopFilter;
-      });
+  const visibleShopSites = SITES.filter((site) => {
+    if (shopFilter === 'all') return true;
+    if (shopFilter === 'affordable') {
+      const owned = getRigsBySite(state, site.id).length;
+      return owned < site.maxRigs && canAffordCost(state, getBuyRigCost(site.id, owned));
+    }
+    return site.sector === shopFilter;
+  });
 
   return (
     <div className="space-y-3 pb-4">
@@ -599,7 +644,13 @@ export function WorksTab({
               ).length;
 
               return (
-                <div key={rig.id} className="retro-box p-3">
+                <div
+                  key={rig.id}
+                  id={`rig-card-${rig.id}`}
+                  className={`retro-box p-3 scroll-mt-28 ${
+                    rigFocus?.rigId === rig.id ? 'ring-4 ring-[#ffe066]' : ''
+                  }`}
+                >
                   {/* Full-Width Rig Title Header (never clips) */}
                   <div className="flex flex-wrap items-center justify-between gap-1.5 pb-2 mb-2 border-b-2 border-[#d5d2c2]">
                     <h3 className="font-pixel text-[10px] sm:text-[11px] text-[#182028] leading-relaxed break-words">
@@ -1157,31 +1208,6 @@ export function WorksTab({
                 })}
               </div>
 
-              {/* Focused Rig Banner when jumped from Element Detail Modal */}
-              {shopFocus && (() => {
-                const focusEl = ELEMENT_BY_SYMBOL[shopFocus.symbol];
-                const focusSite = SITE_BY_ID[shopFocus.siteId];
-                return (
-                  <div className="retro-box bg-[#fff8d6] p-2.5 flex flex-wrap items-center justify-between gap-2">
-                    <div className="text-base text-[#182028] leading-snug">
-                      <span className="font-pixel text-[8px] text-[#99610b] block">
-                        ▶ RIG FOR {focusEl ? `${focusEl.name.toUpperCase()} (${focusEl.symbol})` : shopFocus.symbol}
-                      </span>
-                      Showing <strong>{focusSite?.name}</strong> directly.
-                    </div>
-                    <button
-                      onClick={() => {
-                        onClearShopFocus();
-                        setShopFilter('all');
-                      }}
-                      className="retro-btn retro-btn-cream px-2.5 py-1.5 text-[8px] shrink-0"
-                    >
-                      SHOW ALL 30 RIGS
-                    </button>
-                  </div>
-                );
-              })()}
-
               {visibleShopSites.length === 0 ? (
                 <div className="retro-box p-4 text-center text-base text-[#506070]">
                   No rigs match this filter right now — gather more cash/elements or switch to ALL!
@@ -1204,7 +1230,8 @@ export function WorksTab({
                   return (
                     <div
                       key={site.id}
-                      className={`retro-box p-3 ${
+                      id={`shop-rig-${site.id}`}
+                      className={`retro-box p-3 scroll-mt-28 ${
                         isHighlighted ? 'ring-4 ring-[#ffe066]' : ''
                       }`}
                     >

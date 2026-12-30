@@ -16,7 +16,7 @@ interface ElementModalProps {
   symbol: string;
   state: GameState;
   onSell: (symbol: string, qty: number) => void;
-  onAssignRigToElement: (rigId: string, symbol: string) => void;
+  onJumpToOwnedRig: (rigId: string, siteId: SiteId) => void;
   onJumpToBuyRig: (siteId: SiteId, symbol: string) => void;
   onClose: () => void;
 }
@@ -25,7 +25,7 @@ export function ElementModal({
   symbol,
   state,
   onSell,
-  onAssignRigToElement,
+  onJumpToOwnedRig,
   onJumpToBuyRig,
   onClose,
 }: ElementModalProps) {
@@ -41,11 +41,12 @@ export function ElementModal({
   const site = SITE_BY_ID[el.siteId];
   const siteRigs = getRigsBySite(state, el.siteId);
   const miningNow = siteRigs.filter((r) => r.targetSymbol === el.symbol);
-  const assignableRig = siteRigs.find((r) => r.targetSymbol !== el.symbol);
+  const jumpRig = miningNow[0] ?? siteRigs[0] ?? null;
   const siteReady = siteRigs.length > 0;
+  const atMaxRigs = siteRigs.length >= site.maxRigs;
   const upgradesUsing = getUpgradesUsingElement(el.symbol);
 
-  const previewLevel = assignableRig?.level ?? miningNow[0]?.level ?? 1;
+  const previewLevel = miningNow[0]?.level ?? siteRigs[0]?.level ?? 1;
   const cycleSec = getRigCycleSecForElement(state, el.siteId, previewLevel, el.symbol);
   const ratePerMin = getElementMiningRatePerMin(state, el.siteId, previewLevel, el.symbol);
 
@@ -136,8 +137,8 @@ export function ElementModal({
           </div>
         </div>
 
-        {/* Source, Mining Rate & Direct Rig Assignment or Shop Jump */}
-        <div className="mt-3 retro-inset p-2.5 space-y-1.5">
+        {/* Source, Mining Rate & Direct Rig / Shop Navigation Buttons */}
+        <div className="mt-3 retro-inset p-2.5 space-y-2">
           <div className="font-pixel text-[8px] text-[#506070]">COMPATIBLE RIG & RATE</div>
           <div className="flex items-center justify-between gap-2 text-base">
             <span className="text-[#182028] font-bold">{site.name}</span>
@@ -153,8 +154,8 @@ export function ElementModal({
               {miningNow.length > 0
                 ? `${miningNow.length} MINING`
                 : siteReady
-                ? 'OWNED'
-                : 'BUY RIG'}
+                ? `${siteRigs.length} OWNED`
+                : 'NOT OWNED'}
             </span>
           </div>
 
@@ -164,25 +165,36 @@ export function ElementModal({
             {cycleSec.toFixed(1)}s/cycle)
           </div>
 
-          {!siteReady ? (
+          <div className="space-y-1.5 pt-0.5">
+            {jumpRig ? (
+              <button
+                onClick={() => onJumpToOwnedRig(jumpRig.id, el.siteId)}
+                className={`retro-btn w-full py-2 px-2 text-[8px] whitespace-normal text-center leading-relaxed ${
+                  miningNow.length > 0 ? 'retro-btn-green' : 'retro-btn-blue'
+                }`}
+              >
+                {miningNow.length > 0
+                  ? `▶ GO TO ${site.shortName.toUpperCase()} #${jumpRig.rigNumber} (MINING ${el.symbol})`
+                  : `▶ GO TO OWNED ${site.shortName.toUpperCase()} #${jumpRig.rigNumber} (MINING ${jumpRig.targetSymbol})`}
+              </button>
+            ) : (
+              <button
+                disabled
+                className="retro-btn retro-btn-cream w-full py-2 px-2 text-[8px] whitespace-normal text-center leading-relaxed"
+              >
+                NO OWNED RIG FOR {el.symbol} YET
+              </button>
+            )}
+
             <button
               onClick={() => onJumpToBuyRig(el.siteId, el.symbol)}
               className="retro-btn retro-btn-gold w-full py-2 px-2 text-[8px] whitespace-normal text-center leading-relaxed"
             >
-              ▶ GO TO {site.name.toUpperCase()} IN SHOP
+              {atMaxRigs
+                ? `▶ VIEW ${site.name.toUpperCase()} IN SHOP (MAX OWNED)`
+                : `▶ BUY ${site.name.toUpperCase()} IN SHOP`}
             </button>
-          ) : assignableRig ? (
-            <button
-              onClick={() => onAssignRigToElement(assignableRig.id, el.symbol)}
-              className="retro-btn retro-btn-blue w-full py-2 text-[8px]"
-            >
-              ▶ SET {site.shortName.toUpperCase()} #{assignableRig.rigNumber} TO MINE {el.symbol}
-            </button>
-          ) : (
-            <div className="text-sm text-[#1c8a3b]">
-              All owned {site.shortName}s are already mining {el.symbol}!
-            </div>
-          )}
+          </div>
         </div>
 
         {/* Live Market Price & Quick Sell */}
