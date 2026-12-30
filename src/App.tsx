@@ -572,7 +572,7 @@ export function App() {
           {/* 3 Compact Municipal HUD Readouts: Cash, Power MW, Periodic Table X/118 */}
           <div className="grid grid-cols-3 gap-1.5">
             <div className="bg-[#f8f7ee] border-2 border-[#182028] px-2 py-1 flex items-center gap-1.5 min-w-0 shadow-[inset_0_2px_0_#ffffff]">
-              <CoinIcon className="w-4 h-4 shrink-0" />
+              <CoinIcon className="w-5 h-5 shrink-0" />
               <span className="font-pixel text-[9px] text-[#182028] truncate">
                 {formatCash(state.cash)}
               </span>
@@ -583,7 +583,7 @@ export function App() {
                 powerOverload ? 'bg-[#ffe0e3]' : 'bg-[#f8f7ee]'
               }`}
             >
-              <BoltIcon className="w-4 h-4 shrink-0" />
+              <BoltIcon className="w-5 h-5 shrink-0" />
               <span
                 className={`font-pixel text-[9px] truncate ${
                   powerOverload ? 'text-[#cc2936]' : 'text-[#182028]'
@@ -597,7 +597,7 @@ export function App() {
               onClick={() => setActiveTab('table')}
               className="bg-[#f8f7ee] border-2 border-[#182028] px-2 py-1 flex items-center justify-center gap-1.5 min-w-0 cursor-pointer shadow-[inset_0_2px_0_#ffffff] hover:bg-[#fff8d6]"
             >
-              <ElementVialIcon collected className="w-4 h-4 shrink-0" />
+              <ElementVialIcon collected className="w-5 h-5 shrink-0" />
               <span className="font-pixel text-[9px] text-[#182028] truncate">
                 {state.discovered.length}/{TOTAL_ELEMENTS}
               </span>
