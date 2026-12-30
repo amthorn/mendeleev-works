@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { TOTAL_ELEMENTS } from '../data/elements';
 import { COMPOUNDS, LANDMARKS } from '../data/foundryConfig';
 import { getRankForReputation } from '../data/gameConfig';
@@ -54,12 +54,21 @@ export function TownTab({
     () => sectionFocus?.section ?? 'skyline'
   );
   const [highlightCompound, setHighlightCompound] = useState<CompoundId | null>(null);
+  const subScrollRef = useRef<Record<'skyline' | 'foundry', number>>({ skyline: 0, foundry: 0 });
+  const pendingSubScrollRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (sectionFocus) {
       setSection(sectionFocus.section);
     }
   }, [sectionFocus]);
+
+  useLayoutEffect(() => {
+    if (pendingSubScrollRef.current === null) return;
+    const targetY = pendingSubScrollRef.current;
+    pendingSubScrollRef.current = null;
+    window.scrollTo(0, targetY);
+  }, [section]);
 
   useEffect(() => {
     if (!highlightCompound) return;
@@ -68,9 +77,10 @@ export function TownTab({
   }, [highlightCompound]);
 
   const handleSwitchSection = (nextSection: 'skyline' | 'foundry') => {
-    if (nextSection !== section) {
-      telemetry.logUserAction('town_section_switch', { from: section, to: nextSection }, state);
-    }
+    if (nextSection === section) return;
+    subScrollRef.current[section] = window.scrollY;
+    pendingSubScrollRef.current = subScrollRef.current[nextSection] ?? 0;
+    telemetry.logUserAction('town_section_switch', { from: section, to: nextSection }, state);
     setSection(nextSection);
   };
 

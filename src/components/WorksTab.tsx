@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CATEGORY_META, ELEMENTS_BY_SITE, ELEMENT_BY_SYMBOL } from '../data/elements';
 import {
   SECTORS,
@@ -107,6 +107,11 @@ export function WorksTab({
   onInspectRequirement,
 }: WorksTabProps) {
   const [shopSection, setShopSection] = useState<'rigs' | 'utilities'>('rigs');
+  const shopSubScrollRef = useRef<Record<'rigs' | 'utilities', number>>({
+    rigs: 0,
+    utilities: 0,
+  });
+  const pendingShopSubScrollRef = useRef<number | null>(null);
   const [shopFilter, setShopFilter] = useState<'all' | 'affordable' | SectorId>('all');
   const [showLockedShopRigs, setShowLockedShopRigs] = useState<boolean>(false);
   const [fleetSectorFilter, setFleetSectorFilter] = useState<'all' | SectorId>('all');
@@ -114,6 +119,20 @@ export function WorksTab({
   const [openUpgradeRigs, setOpenUpgradeRigs] = useState<Record<string, boolean>>({});
   const [selectedModuleSlot, setSelectedModuleSlot] = useState<Record<string, number>>({});
   const [shopSelectedTarget, setShopSelectedTarget] = useState<Partial<Record<SiteId, string>>>({});
+
+  const handleSwitchShopSection = (nextSection: 'rigs' | 'utilities') => {
+    if (nextSection === shopSection) return;
+    shopSubScrollRef.current[shopSection] = window.scrollY;
+    pendingShopSubScrollRef.current = shopSubScrollRef.current[nextSection] ?? 0;
+    setShopSection(nextSection);
+  };
+
+  useLayoutEffect(() => {
+    if (pendingShopSubScrollRef.current === null) return;
+    const targetY = pendingShopSubScrollRef.current;
+    pendingShopSubScrollRef.current = null;
+    window.scrollTo(0, targetY);
+  }, [shopSection]);
   const [expandedElements, setExpandedElements] = useState<Record<string, boolean>>(() => {
     try {
       const raw = localStorage.getItem(EXPANDED_ELEMENTS_STORAGE_KEY);
@@ -611,7 +630,10 @@ export function WorksTab({
           />
 
           <button
-            onClick={() => onGoToShop('rigs')}
+            onClick={() => {
+              setShopSection('rigs');
+              onGoToShop('rigs');
+            }}
             className="retro-btn retro-btn-blue w-full py-3 text-[10px]"
           >
             + OPEN RIG SHOP
@@ -625,7 +647,7 @@ export function WorksTab({
           {/* Clean 2-Way Toggle: BUY RIGS | UTILITIES */}
           <div className="grid grid-cols-2 gap-2">
             <button
-              onClick={() => setShopSection('rigs')}
+              onClick={() => handleSwitchShopSection('rigs')}
               className={`retro-btn py-2.5 text-[9px] ${
                 shopSection === 'rigs' ? 'retro-btn-blue' : 'retro-btn-cream'
               }`}
@@ -638,7 +660,7 @@ export function WorksTab({
               )}
             </button>
             <button
-              onClick={() => setShopSection('utilities')}
+              onClick={() => handleSwitchShopSection('utilities')}
               className={`retro-btn py-2.5 text-[9px] ${
                 shopSection === 'utilities' ? 'retro-btn-blue' : 'retro-btn-cream'
               }`}

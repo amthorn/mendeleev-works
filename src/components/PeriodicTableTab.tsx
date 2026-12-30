@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { CATEGORY_META, ELEMENTS, TOTAL_ELEMENTS } from '../data/elements';
 import { getDiscoveryBonus } from '../engine/gameEngine';
 import type { ElementCategory, GameState } from '../types/game';
@@ -7,14 +7,27 @@ import { ElementVialIcon } from './PixelIcons';
 
 interface PeriodicTableTabProps {
   state: GameState;
+  isActive?: boolean;
   onInspectElement: (symbol: string) => void;
 }
 
 const CATEGORIES = Object.keys(CATEGORY_META) as ElementCategory[];
 
-export function PeriodicTableTab({ state, onInspectElement }: PeriodicTableTabProps) {
+export function PeriodicTableTab({
+  state,
+  isActive = true,
+  onInspectElement,
+}: PeriodicTableTabProps) {
   const [selectedCategory, setSelectedCategory] = useState<ElementCategory | null>(null);
   const [filterMode, setFilterMode] = useState<'all' | 'collected' | 'missing'>('all');
+  const tableScrollRef = useRef<HTMLDivElement | null>(null);
+  const savedScrollLeftRef = useRef<number>(0);
+
+  useLayoutEffect(() => {
+    if (isActive && tableScrollRef.current) {
+      tableScrollRef.current.scrollLeft = savedScrollLeftRef.current;
+    }
+  }, [isActive]);
 
   const discoveredSet = new Set(state.discovered);
   const activeTargets = new Set(state.rigs.map((r) => r.targetSymbol));
@@ -92,7 +105,13 @@ export function PeriodicTableTab({ state, onInspectElement }: PeriodicTableTabPr
       </div>
 
       {/* Full 18-Column Periodic Table */}
-      <div className="retro-screen p-2.5 overflow-x-auto">
+      <div
+        ref={tableScrollRef}
+        onScroll={(e) => {
+          savedScrollLeftRef.current = e.currentTarget.scrollLeft;
+        }}
+        className="retro-screen p-2.5 overflow-x-auto"
+      >
         <div
           className="grid gap-1 min-w-[820px]"
           style={{
