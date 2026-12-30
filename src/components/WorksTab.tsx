@@ -558,7 +558,10 @@ export function WorksTab({
                         <span className="font-pixel text-[8px] px-1.5 py-0.5 bg-[#e7e5d6] border border-[#182028] text-[#182028]">
                           {levelLabel}
                         </span>
-                        <span>⚡ {totalPowerMW} MW</span>
+                        <span className="inline-flex items-center gap-1">
+                          <BoltIcon className="w-4 h-4 shrink-0" />
+                          {totalPowerMW} MW
+                        </span>
                         <span className="text-[#2968b8] font-bold">
                           {formatRate(totalRatePerMin)} total
                         </span>
@@ -752,7 +755,10 @@ export function WorksTab({
 
                     <div className="flex-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-base text-[#506070]">
-                        <span>⚡ {powerMW} MW</span>
+                        <span className="inline-flex items-center gap-1">
+                          <BoltIcon className="w-4 h-4 shrink-0" />
+                          {powerMW} MW
+                        </span>
                         <span>⏱ {cycleSec.toFixed(1)}s</span>
                         <span className="text-[#2968b8] font-bold">{formatRate(ratePerMin)}</span>
                       </div>
@@ -1155,7 +1161,10 @@ export function WorksTab({
                     <div className="text-sm text-[#d5e3f2] flex flex-wrap items-center gap-x-2">
                       <span>{rigs.length} RIGS</span>
                       <span>• {levelLabel}</span>
-                      <span>• ⚡ {totalPowerMW} MW</span>
+                      <span className="inline-flex items-center gap-1">
+                        • <BoltIcon className="w-4 h-4 shrink-0" />
+                        {totalPowerMW} MW
+                      </span>
                       <span>• {formatRate(totalRatePerMin)}</span>
                     </div>
                   </div>
@@ -1319,7 +1328,10 @@ export function WorksTab({
                             {site.tagline}
                           </p>
                           <div className="text-sm text-[#182028] mt-1.5 flex flex-wrap gap-x-3">
-                            <span>⚡ {site.basePowerMW} MW</span>
+                            <span className="inline-flex items-center gap-1">
+                              <BoltIcon className="w-4 h-4 shrink-0" />
+                              {site.basePowerMW} MW
+                            </span>
                             <span>
                               Collected:{' '}
                               <strong className="text-[#1c8a3b]">
