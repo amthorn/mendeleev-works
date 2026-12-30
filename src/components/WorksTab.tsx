@@ -1,0 +1,1391 @@
+import { useEffect, useState } from 'react';
+import { CATEGORY_META, ELEMENTS_BY_SITE, ELEMENT_BY_SYMBOL } from '../data/elements';
+import {
+  SECTORS,
+  SITES,
+  SITE_BY_ID,
+  UPGRADES,
+  getBuyRigCost,
+  getRigLevelUpCost,
+} from '../data/gameConfig';
+import {
+  canAffordCost,
+  getCompatibleElements,
+  getElementMarketPrice,
+  getElementMiningRatePerMin,
+  getMaxPowerMW,
+  getPowerEfficiency,
+  getRigBoostCost,
+  getRigCycleSec,
+  getRigCycleSecForElement,
+  getRigLevelSpeedMultiplier,
+  getRigPowerMW,
+  getRigsBySite,
+  getUsedPowerMW,
+  isAcceleratorSite,
+} from '../engine/gameEngine';
+import type { GameState, OwnedRig, SectorId, SiteId, UpgradeId } from '../types/game';
+import { formatCash } from '../utils/format';
+import { CostPills } from './CostPills';
+import { BoltIcon, ElementVialIcon, SitePixelIcon, UpgradePixelIcon } from './PixelIcons';
+
+const COLLAPSED_SITES_STORAGE_KEY = 'mendeleev_collapsed_sites_v1';
+
+interface WorksTabProps {
+  mode: 'rigs' | 'shop';
+  state: GameState;
+  shopFocus: { siteId: SiteId; symbol: string } | null;
+  onClearShopFocus: () => void;
+  onGoToShop: (initialSection?: 'rigs' | 'utilities') => void;
+  onGoToRigs: () => void;
+  onBoostRig: (rigId: string) => void;
+  onSelectRigTarget: (rigId: string, symbol: string) => void;
+  onToggleRigAutoSell: (rigId: string) => void;
+  onLevelUpRig: (rigId: string) => void;
+  onBuyRig: (siteId: SiteId, initialTarget: string) => void;
+  onBuyUpgrade: (upgradeId: UpgradeId) => void;
+  onInspectElement: (symbol: string) => void;
+  onInspectRequirement: (symbol: string) => void;
+}
+
+function formatRate(perMin: number): string {
+  if (perMin >= 100) return `${Math.round(perMin)}/m`;
+  if (perMin >= 10) return `${perMin.toFixed(1)}/m`;
+  return `${perMin.toFixed(2)}/m`;
+}
+
+export function WorksTab({
+  mode,
+  state,
+  shopFocus,
+  onClearShopFocus,
+  onGoToShop,
+  onGoToRigs,
+  onBoostRig,
+  onSelectRigTarget,
+  onToggleRigAutoSell,
+  onLevelUpRig,
+  onBuyRig,
+  onBuyUpgrade,
+  onInspectElement,
+  onInspectRequirement,
+}: WorksTabProps) {
+  const [shopSection, setShopSection] = useState<'rigs' | 'utilities'>('rigs');
+  const [shopFilter, setShopFilter] = useState<'all' | 'affordable' | SectorId>('all');
+  const [fleetSectorFilter, setFleetSectorFilter] = useState<'all' | SectorId>('all');
+  const [expandedPickerRigId, setExpandedPickerRigId] = useState<string | null>(null);
+  const [shopSelectedTarget, setShopSelectedTarget] = useState<Partial<Record<SiteId, string>>>({});
+  const [collapsedSites, setCollapsedSites] = useState<Partial<Record<SiteId, boolean>>>(() => {
+    try {
+      const raw = localStorage.getItem(COLLAPSED_SITES_STORAGE_KEY);
+      return raw ? (JSON.parse(raw) as Partial<Record<SiteId, boolean>>) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  const persistCollapsedSites = (next: Partial<Record<SiteId, boolean>>) => {
+    try {
+      localStorage.setItem(COLLAPSED_SITES_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const toggleSiteCollapsed = (siteId: SiteId) => {
+    setCollapsedSites((prev) => {
+      const nextCollapsed = !prev[siteId];
+      const next = { ...prev, [siteId]: nextCollapsed };
+      persistCollapsedSites(next);
+      if (nextCollapsed && expandedPickerRigId) {
+        const openRig = state.rigs.find((r) => r.id === expandedPickerRigId);
+        if (openRig?.siteId === siteId) setExpandedPickerRigId(null);
+      }
+      return next;
+    });
+  };
+
+  // Jump directly to the exact rig & pre-select the exact element when opened from ElementModal
+  useEffect(() => {
+    if (shopFocus) {
+      const site = SITE_BY_ID[shopFocus.siteId];
+      setShopSection('rigs');
+      if (site) {
+        setShopFilter(site.sector);
+        setShopSelectedTarget((prev) => ({
+          ...prev,
+          [shopFocus.siteId]: shopFocus.symbol,
+        }));
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [shopFocus]);
+
+  const usedMW = getUsedPowerMW(state);
+  const maxMW = getMaxPowerMW(state);
+  const powerEff = getPowerEfficiency(state);
+  const isBrownout = usedMW > maxMW;
+
+  const affordableUpgradesCount = UPGRADES.filter((u) => {
+    const cur = state.upgrades[u.id];
+    if (cur >= u.maxLevel) return false;
+    return canAffordCost(state, u.getCost(cur + 1));
+  }).length;
+
+  const affordableShopRigsCount = SITES.filter((site) => {
+    const owned = getRigsBySite(state, site.id).length;
+    if (owned >= site.maxRigs) return false;
+    return canAffordCost(state, getBuyRigCost(site.id, owned));
+  }).length;
+
+  const hasAccelerator = state.rigs.some((r) => isAcceleratorSite(r.siteId));
+
+  const visibleFleetRigs =
+    fleetSectorFilter === 'all'
+      ? state.rigs
+      : state.rigs.filter((r) => SITE_BY_ID[r.siteId]?.sector === fleetSectorFilter);
+
+  const fleetGroups = SITES.map((site) => {
+    const rigs = visibleFleetRigs
+      .filter((r) => r.siteId === site.id)
+      .sort((a, b) => a.rigNumber - b.rigNumber);
+    return { site, rigs };
+  }).filter((g) => g.rigs.length > 0);
+
+  const anyGroupCollapsed = fleetGroups.some((g) => Boolean(collapsedSites[g.site.id]));
+  const anyGroupExpanded = fleetGroups.some((g) => !collapsedSites[g.site.id]);
+
+  const setAllVisibleGroupsCollapsed = (collapsed: boolean) => {
+    setCollapsedSites((prev) => {
+      const next = { ...prev };
+      for (const g of fleetGroups) {
+        next[g.site.id] = collapsed;
+      }
+      persistCollapsedSites(next);
+      return next;
+    });
+    if (collapsed) setExpandedPickerRigId(null);
+  };
+
+  const visibleShopSites = shopFocus
+    ? [SITE_BY_ID[shopFocus.siteId]].filter(Boolean)
+    : SITES.filter((site) => {
+        if (shopFilter === 'all') return true;
+        if (shopFilter === 'affordable') {
+          const owned = getRigsBySite(state, site.id).length;
+          return owned < site.maxRigs && canAffordCost(state, getBuyRigCost(site.id, owned));
+        }
+        return site.sector === shopFilter;
+      });
+
+  return (
+    <div className="space-y-3 pb-4">
+      {/* Power Grid Status Strip */}
+      <div
+        className={`retro-box px-3 py-2 flex items-center justify-between gap-2 ${
+          isBrownout ? 'bg-[#fff0f0]' : ''
+        }`}
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <BoltIcon className="w-6 h-6 shrink-0" />
+          <div className="leading-tight">
+            <div className="text-lg font-bold text-[#182028]">
+              POWER GRID:{' '}
+              <span className={isBrownout ? 'text-[#cc2936]' : 'text-[#1c8a3b]'}>
+                {usedMW} / {maxMW} MW
+              </span>
+            </div>
+            {isBrownout ? (
+              <div className="text-base text-[#b81d2a]">
+                LOW POWER! Rigs at {Math.round(powerEff * 100)}% speed — build Generators!
+              </div>
+            ) : (
+              <div className="text-base text-[#506070]">
+                {mode === 'rigs'
+                  ? `${state.rigs.length} active rig${state.rigs.length === 1 ? '' : 's'} mining`
+                  : '30 specialized rigs (≤4 elements each) & Grid Utilities'}
+              </div>
+            )}
+          </div>
+        </div>
+        {isBrownout && !(mode === 'shop' && shopSection === 'utilities') && (
+          <button
+            onClick={() => {
+              setShopSection('utilities');
+              onGoToShop('utilities');
+            }}
+            className="retro-btn retro-btn-red px-2.5 py-1.5 text-[9px] shrink-0"
+          >
+            + MW
+          </button>
+        )}
+      </div>
+
+      {/* ==================== RIGS TAB: ACTIVE FLEET ==================== */}
+      {mode === 'rigs' && (
+        <div className="space-y-3">
+          {hasAccelerator && (
+            <div className="retro-box px-3 py-2">
+              <div className="flex items-center justify-between text-base mb-1">
+                <span className="font-pixel text-[9px] text-[#cc2936]">
+                  CYCLOTRON CORE TEMP (CRYO LV.{state.upgrades.cryo})
+                </span>
+                <span className="font-pixel text-[9px] text-[#182028]">
+                  {Math.round(state.acceleratorHeat)}%
+                  {state.acceleratorOverheated ? ' OVERHEAT!' : ''}
+                </span>
+              </div>
+              <div className="gauge-track">
+                <div
+                  className={
+                    state.acceleratorHeat > 75
+                      ? 'gauge-fill-red'
+                      : state.acceleratorHeat > 45
+                      ? 'gauge-fill-yellow'
+                      : 'gauge-fill-green'
+                  }
+                  style={{ width: `${Math.round(state.acceleratorHeat)}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Fleet View Controls: Collapse/Expand All + Sector Filters */}
+          {fleetGroups.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="font-pixel text-[8px] text-[#d5e3f2] drop-shadow-[1px_1px_0_#0d151e]">
+                  {fleetGroups.length} RIG TYPE{fleetGroups.length === 1 ? '' : 'S'} •{' '}
+                  {visibleFleetRigs.length} RIG{visibleFleetRigs.length === 1 ? '' : 'S'}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {anyGroupExpanded && (
+                    <button
+                      onClick={() => setAllVisibleGroupsCollapsed(true)}
+                      className="retro-btn retro-btn-cream px-2 py-1 text-[7px]"
+                    >
+                      COLLAPSE ALL ▲
+                    </button>
+                  )}
+                  {anyGroupCollapsed && (
+                    <button
+                      onClick={() => setAllVisibleGroupsCollapsed(false)}
+                      className="retro-btn retro-btn-gold px-2 py-1 text-[7px]"
+                    >
+                      EXPAND ALL ▾
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {state.rigs.length >= 5 && (
+                <div className="flex flex-wrap gap-1">
+                  <button
+                    onClick={() => setFleetSectorFilter('all')}
+                    className={`px-2 py-1 border-2 border-[#182028] font-pixel text-[7px] cursor-pointer ${
+                      fleetSectorFilter === 'all'
+                        ? 'bg-[#2968b8] text-white'
+                        : 'bg-[#f8f7ee] text-[#182028]'
+                    }`}
+                  >
+                    ALL ({state.rigs.length})
+                  </button>
+                  {SECTORS.map((sec) => {
+                    const cnt = state.rigs.filter(
+                      (r) => SITE_BY_ID[r.siteId]?.sector === sec.id
+                    ).length;
+                    if (cnt === 0) return null;
+                    return (
+                      <button
+                        key={sec.id}
+                        onClick={() => setFleetSectorFilter(sec.id)}
+                        className={`px-2 py-1 border-2 border-[#182028] font-pixel text-[7px] cursor-pointer ${
+                          fleetSectorFilter === sec.id
+                            ? 'bg-[#2968b8] text-white'
+                            : 'bg-[#f8f7ee] text-[#182028]'
+                        }`}
+                      >
+                        {sec.shortLabel} ({cnt})
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {fleetGroups.map(({ site, rigs }) => {
+            const isCollapsed = Boolean(collapsedSites[site.id]);
+            const isOverheated = isAcceleratorSite(site.id) && state.acceleratorOverheated;
+            const compatible = getCompatibleElements(site.id);
+
+            // Aggregate metrics for this rig type (used in both collapsed summary & multi-rig header)
+            let totalPowerMW = 0;
+            let totalRatePerMin = 0;
+            let minLevel = Infinity;
+            let maxLevel = 0;
+            let maxPct = 0;
+            let upgradeReadyCount = 0;
+            let autoSellCount = 0;
+            let autoSellCashPerMin = 0;
+            const targetTotals = new Map<
+              string,
+              { count: number; ratePerMin: number; autoSellCount: number }
+            >();
+
+            for (const rig of rigs) {
+              const pMW = getRigPowerMW(state, rig);
+              const cycleSec = getRigCycleSec(state, rig);
+              const rate = getElementMiningRatePerMin(
+                state,
+                rig.siteId,
+                rig.level,
+                rig.targetSymbol
+              );
+              const pct = Math.min(100, Math.max(0, (rig.progressSec / cycleSec) * 100));
+
+              totalPowerMW += pMW;
+              totalRatePerMin += rate;
+              if (rig.level < minLevel) minLevel = rig.level;
+              if (rig.level > maxLevel) maxLevel = rig.level;
+              if (pct > maxPct) maxPct = pct;
+
+              if (rig.autoSell) {
+                autoSellCount += 1;
+                autoSellCashPerMin += rate * getElementMarketPrice(state, rig.targetSymbol);
+              }
+
+              if (rig.level < site.maxLevel) {
+                const nextCost = getRigLevelUpCost(rig.siteId, rig.level + 1);
+                if (canAffordCost(state, nextCost)) upgradeReadyCount += 1;
+              }
+
+              const prevTarget = targetTotals.get(rig.targetSymbol) ?? {
+                count: 0,
+                ratePerMin: 0,
+                autoSellCount: 0,
+              };
+              targetTotals.set(rig.targetSymbol, {
+                count: prevTarget.count + 1,
+                ratePerMin: prevTarget.ratePerMin + rate,
+                autoSellCount: prevTarget.autoSellCount + (rig.autoSell ? 1 : 0),
+              });
+            }
+
+            const levelLabel =
+              minLevel === maxLevel ? `LV.${minLevel}` : `LV.${minLevel}–${maxLevel}`;
+
+            // ==================== COLLAPSED SUMMARY CARD ====================
+            if (isCollapsed) {
+              const breakdown = Array.from(targetTotals.entries()).map(([sym, info]) => {
+                const el = ELEMENT_BY_SYMBOL[sym] ?? compatible[0];
+                const meta = CATEGORY_META[el.category];
+                const isCollected = state.discovered.includes(el.symbol);
+                const stock = state.inventory[el.symbol] ?? 0;
+                return { el, meta, isCollected, stock, ...info };
+              });
+
+              return (
+                <div key={site.id} className="retro-box p-3">
+                  {/* Clickable Header: Full Rig Type Name + Count Badge + Expand Button */}
+                  <div
+                    onClick={() => toggleSiteCollapsed(site.id)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        toggleSiteCollapsed(site.id);
+                      }
+                    }}
+                    className="flex flex-wrap items-center justify-between gap-1.5 pb-2 mb-2 border-b-2 border-[#d5d2c2] cursor-pointer"
+                  >
+                    <h3 className="font-pixel text-[10px] sm:text-[11px] text-[#182028] leading-relaxed break-words">
+                      {site.name}
+                    </h3>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className="font-pixel text-[8px] px-1.5 py-0.5 border-2 border-[#182028] text-white"
+                        style={{ backgroundColor: site.accentColor }}
+                      >
+                        ×{rigs.length} {rigs.length === 1 ? 'RIG' : 'RIGS'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleSiteCollapsed(site.id);
+                        }}
+                        className="retro-btn retro-btn-gold px-2 py-1 text-[8px]"
+                      >
+                        EXPAND ▾
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Summary Sprite + Combined Fleet Stats + Next Harvest Gauge */}
+                  <div className="flex items-center gap-3">
+                    <div className="border-3 border-[#182028] bg-[#e7e5d6] p-0.5 shrink-0 shadow-[2px_2px_0_#182028]">
+                      <SitePixelIcon
+                        siteId={site.id}
+                        className={`w-14 h-14 ${isOverheated ? '' : 'sprite-bob'}`}
+                      />
+                    </div>
+
+                    <div className="flex-1 min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-base text-[#506070]">
+                        <span className="font-pixel text-[8px] px-1.5 py-0.5 bg-[#e7e5d6] border border-[#182028] text-[#182028]">
+                          {levelLabel}
+                        </span>
+                        <span>⚡ {totalPowerMW} MW</span>
+                        <span className="text-[#2968b8] font-bold">
+                          {formatRate(totalRatePerMin)} total
+                        </span>
+                      </div>
+
+                      {(isOverheated || upgradeReadyCount > 0 || autoSellCount > 0) && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {isOverheated && (
+                            <span className="px-1.5 py-0.5 bg-[#ef233c] text-white border border-[#182028] font-pixel text-[7px]">
+                              OVERHEATED — EXPAND TO VENT
+                            </span>
+                          )}
+                          {upgradeReadyCount > 0 && (
+                            <span className="px-1.5 py-0.5 bg-[#12b847] text-white border border-[#182028] font-pixel text-[7px]">
+                              ▲ {upgradeReadyCount} UPGRADE{upgradeReadyCount === 1 ? '' : 'S'} READY
+                            </span>
+                          )}
+                          {autoSellCount > 0 && (
+                            <span className="px-1.5 py-0.5 bg-[#ffe066] text-[#211604] border border-[#182028] font-pixel text-[7px]">
+                              $ AUTO-SELL{' '}
+                              {autoSellCount === rigs.length
+                                ? 'ON'
+                                : `${autoSellCount}/${rigs.length}`}{' '}
+                              (~{formatCash(autoSellCashPerMin)}/m)
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      <div>
+                        <div className="flex items-center justify-between text-xs mb-0.5">
+                          <span className="font-pixel text-[7px] text-[#506070]">
+                            {isOverheated ? 'CORE TEMP' : 'NEXT HARVEST'}
+                          </span>
+                          <span className="font-pixel text-[7px] text-[#182028]">
+                            {isOverheated
+                              ? `${Math.round(state.acceleratorHeat)}%`
+                              : `${Math.round(maxPct)}%`}
+                          </span>
+                        </div>
+                        <div className="gauge-track">
+                          <div
+                            className={
+                              isOverheated
+                                ? 'gauge-fill-red'
+                                : isBrownout
+                                ? 'gauge-fill-yellow'
+                                : 'gauge-fill-green'
+                            }
+                            style={{ width: `${isOverheated ? state.acceleratorHeat : maxPct}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Mining Breakdown Chips Across All Owned Rigs of This Type */}
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    {breakdown.map((item) => (
+                      <button
+                        key={item.el.symbol}
+                        type="button"
+                        onClick={() => onInspectElement(item.el.symbol)}
+                        style={{
+                          backgroundColor: item.meta.bg,
+                          borderColor: '#182028',
+                          color: item.meta.text,
+                        }}
+                        className="px-2 py-1 border-2 flex items-center gap-1.5 text-left cursor-pointer shadow-[2px_2px_0_#0d151e] active:translate-y-0.5"
+                      >
+                        {item.count > 1 && (
+                          <span className="px-1 py-0.5 bg-[#182028] text-[#ffe066] font-pixel text-[7px] leading-none">
+                            ×{item.count}
+                          </span>
+                        )}
+                        <span className="font-pixel text-[8px]">{item.el.symbol}</span>
+                        <span className="text-sm font-bold leading-none">{item.el.name}</span>
+                        <span className="text-xs opacity-90 leading-none">
+                          • {formatRate(item.ratePerMin)}
+                        </span>
+                        {item.autoSellCount > 0 && (
+                          <span className="px-1 bg-[#ffe066] text-[#211604] border border-[#182028] font-pixel text-[6px] leading-tight">
+                            $
+                          </span>
+                        )}
+                        {!item.isCollected && (
+                          <span className="px-1 bg-[#cc2936] text-white font-pixel text-[6px] leading-tight">
+                            NEW
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            }
+
+            // ==================== EXPANDED RIG TYPE VIEW ====================
+            const renderRigCard = (rig: OwnedRig, showInlineCollapse: boolean) => {
+              const cycleSec = getRigCycleSec(state, rig);
+              const ratePerMin = getElementMiningRatePerMin(
+                state,
+                rig.siteId,
+                rig.level,
+                rig.targetSymbol
+              );
+              const speedMult = getRigLevelSpeedMultiplier(rig.level);
+              const pct = Math.min(100, Math.max(0, (rig.progressSec / cycleSec) * 100));
+              const powerMW = getRigPowerMW(state, rig);
+              const targetEl = ELEMENT_BY_SYMBOL[rig.targetSymbol] ?? compatible[0];
+              const targetMeta = CATEGORY_META[targetEl.category];
+              const targetOwned = state.inventory[targetEl.symbol] ?? 0;
+              const unitPrice = getElementMarketPrice(state, targetEl.symbol);
+              const autoSellOn = Boolean(rig.autoSell);
+              const estCashPerMin = ratePerMin * unitPrice;
+
+              const isMax = rig.level >= site.maxLevel;
+              const nextCost = !isMax ? getRigLevelUpCost(rig.siteId, rig.level + 1) : null;
+              const canLevelUp = nextCost ? canAffordCost(state, nextCost) : false;
+              const nextSpeedMult = !isMax ? getRigLevelSpeedMultiplier(rig.level + 1) : speedMult;
+              const nextRatePerMin = !isMax
+                ? getElementMiningRatePerMin(state, rig.siteId, rig.level + 1, rig.targetSymbol)
+                : ratePerMin;
+
+              const pickerOpen = expandedPickerRigId === rig.id;
+              const undiscoveredCompatible = compatible.filter(
+                (e) => !state.discovered.includes(e.symbol)
+              ).length;
+
+              return (
+                <div key={rig.id} className="retro-box p-3">
+                  {/* Full-Width Rig Title Header (never clips) */}
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 pb-2 mb-2 border-b-2 border-[#d5d2c2]">
+                    <h3 className="font-pixel text-[10px] sm:text-[11px] text-[#182028] leading-relaxed break-words">
+                      {site.name} #{rig.rigNumber}
+                    </h3>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className="font-pixel text-[8px] px-1.5 py-0.5 border-2 border-[#182028] text-white"
+                        style={{ backgroundColor: site.accentColor }}
+                      >
+                        LV.{rig.level} ({speedMult.toFixed(2)}x)
+                      </span>
+                      {showInlineCollapse && (
+                        <button
+                          type="button"
+                          onClick={() => toggleSiteCollapsed(site.id)}
+                          className="retro-btn retro-btn-cream px-2 py-1 text-[7px]"
+                          aria-label={`Collapse ${site.name}`}
+                        >
+                          COLLAPSE ▲
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    <div className="border-3 border-[#182028] bg-[#e7e5d6] p-0.5 shrink-0 shadow-[2px_2px_0_#182028]">
+                      <SitePixelIcon
+                        siteId={rig.siteId}
+                        className={`w-16 h-16 ${isOverheated ? '' : 'sprite-bob'}`}
+                      />
+                    </div>
+
+                    <div className="flex-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-base text-[#506070]">
+                        <span>⚡ {powerMW} MW</span>
+                        <span>⏱ {cycleSec.toFixed(1)}s</span>
+                        <span className="text-[#2968b8] font-bold">{formatRate(ratePerMin)}</span>
+                      </div>
+
+                      {rig.lastYield && (
+                        <div
+                          className={`text-sm font-bold mt-1 ${
+                            rig.lastYield.soldFor ? 'text-[#99610b]' : 'text-[#1c8a3b]'
+                          }`}
+                        >
+                          {rig.lastYield.soldFor
+                            ? `Auto-sold ${rig.lastYield.amount} ${rig.lastYield.symbol} → +${formatCash(
+                                rig.lastYield.soldFor
+                              )}`
+                            : `Last harvest: +${rig.lastYield.amount} ${rig.lastYield.symbol}`}
+                          {rig.lastYield.isNew
+                            ? ` ★ NEW!${
+                                rig.lastYield.discoveryBonus
+                                  ? ` (+${formatCash(rig.lastYield.discoveryBonus)})`
+                                  : ''
+                              }`
+                            : ''}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Full-Width Currently Mining Bar (never clipped on narrow phone screens) */}
+                  <div className="mt-2.5 flex items-center justify-between gap-2 bg-[#e7e5d6] border-2 border-[#182028] px-2.5 py-1.5">
+                    <button
+                      onClick={() => onInspectElement(targetEl.symbol)}
+                      className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+                    >
+                      <span
+                        style={{
+                          backgroundColor: targetMeta.bg,
+                          borderColor: targetMeta.border,
+                          color: targetMeta.text,
+                        }}
+                        className="px-2 py-1 border-2 font-pixel text-[10px] shrink-0"
+                      >
+                        {targetEl.symbol}
+                      </span>
+                      <div className="min-w-0 leading-tight">
+                        <div className="text-base font-bold text-[#182028] break-words">
+                          {targetEl.name}
+                        </div>
+                        <div className="text-sm text-[#506070]">
+                          {autoSellOn ? 'Auto-Selling' : 'Mining'} • Stock:{' '}
+                          <strong className="text-[#99610b]">{targetOwned}</strong>
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      onClick={() => setExpandedPickerRigId(pickerOpen ? null : rig.id)}
+                      className="retro-btn retro-btn-gold px-2.5 py-1.5 text-[8px] shrink-0"
+                    >
+                      {pickerOpen ? 'DONE ▲' : 'CHANGE ▾'}
+                      {!pickerOpen && undiscoveredCompatible > 0 && (
+                        <span className="ml-0.5 text-[#cc2936]">★</span>
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Inline Target Element Picker */}
+                  {pickerOpen && (
+                    <div className="mt-2.5 retro-screen p-2.5">
+                      <div className="flex items-center justify-between mb-2 gap-2">
+                        <span className="font-pixel text-[8px] text-[#ffe066]">
+                          PICK ELEMENT TO MINE (LIVE RATE):
+                        </span>
+                        <span className="text-sm text-[#a8c0d8] shrink-0">
+                          {compatible.length} compatible
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {compatible.map((el) => {
+                          const meta = CATEGORY_META[el.category];
+                          const isSelected = rig.targetSymbol === el.symbol;
+                          const isCollected = state.discovered.includes(el.symbol);
+                          const qty = state.inventory[el.symbol] ?? 0;
+                          const elCycle = getRigCycleSecForElement(
+                            state,
+                            rig.siteId,
+                            rig.level,
+                            el.symbol
+                          );
+                          const elRate = getElementMiningRatePerMin(
+                            state,
+                            rig.siteId,
+                            rig.level,
+                            el.symbol
+                          );
+
+                          return (
+                            <button
+                              key={el.symbol}
+                              onClick={() => {
+                                onSelectRigTarget(rig.id, el.symbol);
+                                setExpandedPickerRigId(null);
+                              }}
+                              style={{
+                                backgroundColor: isSelected ? meta.border : meta.bg,
+                                borderColor: isSelected ? '#ffffff' : meta.border,
+                                color: isSelected ? '#182028' : meta.text,
+                              }}
+                              className="p-2 border-2 text-left cursor-pointer transition-transform active:scale-95 flex flex-col justify-between"
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="font-pixel text-[9px]">
+                                  {isSelected ? '▶' : ''}
+                                  {el.symbol}
+                                </span>
+                                {!isCollected ? (
+                                  <span className="font-pixel text-[7px] px-1 bg-[#cc2936] text-white">
+                                    NEW
+                                  </span>
+                                ) : (
+                                  <ElementVialIcon collected className="w-3.5 h-3.5" />
+                                )}
+                              </div>
+                              <div className="text-sm leading-tight truncate mt-0.5 font-bold">
+                                {el.name}
+                              </div>
+                              <div className="flex items-center justify-between text-xs leading-tight mt-0.5 opacity-95">
+                                <span>
+                                  {formatRate(elRate)} ({elCycle.toFixed(1)}s)
+                                </span>
+                                <span>x{qty}</span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Per-Rig Opt-In Auto-Sell Toggle Strip */}
+                  <div
+                    className={`mt-2 flex items-center justify-between gap-2 px-2.5 py-1.5 border-2 border-[#182028] ${
+                      autoSellOn ? 'bg-[#fff5cc]' : 'bg-[#f2f0e4]'
+                    }`}
+                  >
+                    <div className="min-w-0 leading-tight">
+                      <div
+                        className={`font-pixel text-[7px] ${
+                          autoSellOn ? 'text-[#7a4b00]' : 'text-[#506070]'
+                        }`}
+                      >
+                        {autoSellOn ? '$ AUTO-SELL ACTIVE' : 'AUTO-SELL HARVEST'}
+                      </div>
+                      <div className="text-sm text-[#182028]">
+                        {autoSellOn ? (
+                          <>
+                            Sells {targetEl.symbol} at{' '}
+                            <strong className="text-[#99610b]">{formatCash(unitPrice)}</strong>/ea (~
+                            {formatCash(estCashPerMin)}/m)
+                          </>
+                        ) : (
+                          <>
+                            Storing {targetEl.symbol} • Market:{' '}
+                            <strong className="text-[#506070]">{formatCash(unitPrice)}</strong>/ea
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={autoSellOn}
+                      onClick={() => onToggleRigAutoSell(rig.id)}
+                      className={`retro-btn px-2.5 py-1.5 text-[8px] shrink-0 ${
+                        autoSellOn ? 'retro-btn-gold' : 'retro-btn-cream'
+                      }`}
+                    >
+                      {autoSellOn ? 'AUTO-SELL: ON' : 'AUTO-SELL: OFF'}
+                    </button>
+                  </div>
+
+                  {/* Animated Extraction Gauge */}
+                  <div className="mt-2.5">
+                    <div className="flex items-center justify-between text-sm mb-0.5">
+                      <span className="font-pixel text-[8px] text-[#506070]">
+                        {isOverheated
+                          ? 'OVERHEATED! VENT TO RESUME'
+                          : autoSellOn
+                          ? `AUTO-SELLING ${targetEl.symbol.toUpperCase()} • ${formatRate(ratePerMin)}`
+                          : `MINING ${targetEl.symbol.toUpperCase()} ONLY • ${formatRate(ratePerMin)}`}
+                      </span>
+                      <span className="font-pixel text-[8px] text-[#182028]">
+                        {isOverheated
+                          ? `${Math.round(state.acceleratorHeat)}%`
+                          : `${Math.round(pct)}%`}
+                      </span>
+                    </div>
+                    <div className="gauge-track">
+                      <div
+                        className={
+                          isOverheated
+                            ? 'gauge-fill-red'
+                            : isBrownout
+                            ? 'gauge-fill-yellow'
+                            : 'gauge-fill-green'
+                        }
+                        style={{ width: `${isOverheated ? state.acceleratorHeat : pct}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Boost (Costs Cash) & Speed-Only Upgrade Buttons */}
+                  {(() => {
+                    const boostCost = getRigBoostCost(state, rig);
+                    const canBoost = isOverheated || state.cash >= boostCost;
+                    return (
+                      <div className="mt-2.5 grid grid-cols-2 gap-2">
+                        <button
+                          onClick={() => onBoostRig(rig.id)}
+                          disabled={!canBoost}
+                          className={`retro-btn py-2 px-1.5 text-[8px] sm:text-[9px] ${
+                            isOverheated
+                              ? 'retro-btn-red'
+                              : canBoost
+                              ? 'retro-btn-green'
+                              : 'retro-btn-cream'
+                          }`}
+                        >
+                          {isOverheated
+                            ? 'VENT HEAT (FREE)'
+                            : `BOOST ${targetEl.symbol} (${formatCash(boostCost)})`}
+                        </button>
+
+                        {isMax ? (
+                          <div className="flex items-center justify-center border-2 border-[#182028] bg-[#e7e5d6] font-pixel text-[8px] text-[#99610b]">
+                            ★ MAX SPEED ({speedMult.toFixed(2)}x) ★
+                          </div>
+                        ) : (
+                          <button
+                            onClick={() => onLevelUpRig(rig.id)}
+                            disabled={!canLevelUp}
+                            className={`retro-btn py-2 px-1.5 text-[8px] sm:text-[9px] ${
+                              canLevelUp ? 'retro-btn-gold' : 'retro-btn-cream'
+                            }`}
+                          >
+                            SPEED LV.{rig.level + 1} ({nextSpeedMult.toFixed(2)}x)
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {nextCost && (
+                    <div className="mt-2.5 pt-2 border-t-2 border-dashed border-[#9aa7b8]">
+                      <div className="text-sm text-[#506070] mb-1">
+                        Speed Upgrade (Lv.{rig.level + 1}):{' '}
+                        <strong className="text-[#1c8a3b]">
+                          {formatRate(ratePerMin)} → {formatRate(nextRatePerMin)}
+                        </strong>{' '}
+                        on {targetEl.symbol} (+35% base speed)
+                      </div>
+                      <CostPills
+                        cost={nextCost}
+                        state={state}
+                        onInspectElement={onInspectRequirement}
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            };
+
+            if (rigs.length === 1) {
+              return renderRigCard(rigs[0], true);
+            }
+
+            return (
+              <div key={site.id} className="space-y-2">
+                {/* Multi-Rig Group Header Bar */}
+                <div
+                  onClick={() => toggleSiteCollapsed(site.id)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      toggleSiteCollapsed(site.id);
+                    }
+                  }}
+                  className="bg-[#233345] border-3 border-[#182028] px-3 py-2 shadow-[3px_3px_0_#0d151e] flex flex-wrap items-center justify-between gap-2 cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <div className="font-pixel text-[9px] sm:text-[10px] text-[#ffe066] leading-relaxed break-words">
+                      {site.name}
+                    </div>
+                    <div className="text-sm text-[#d5e3f2] flex flex-wrap items-center gap-x-2">
+                      <span>{rigs.length} RIGS</span>
+                      <span>• {levelLabel}</span>
+                      <span>• ⚡ {totalPowerMW} MW</span>
+                      <span>• {formatRate(totalRatePerMin)}</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleSiteCollapsed(site.id);
+                    }}
+                    className="retro-btn retro-btn-cream px-2 py-1 text-[8px] shrink-0"
+                  >
+                    COLLAPSE ▲
+                  </button>
+                </div>
+
+                {/* Grouped Individual Rigs */}
+                <div
+                  className="space-y-2.5 pl-2 border-l-4"
+                  style={{ borderColor: site.accentColor }}
+                >
+                  {rigs.map((rig) => renderRigCard(rig, false))}
+                </div>
+              </div>
+            );
+          })}
+
+          <button
+            onClick={() => onGoToShop('rigs')}
+            className="retro-btn retro-btn-blue w-full py-3 text-[10px]"
+          >
+            + OPEN RIG SHOP (30 TYPES)
+          </button>
+        </div>
+      )}
+
+      {/* ==================== SHOP TAB: BUY RIGS & UTILITIES ==================== */}
+      {mode === 'shop' && (
+        <div className="space-y-3">
+          {/* Clean 2-Way Toggle: BUY RIGS | UTILITIES */}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              onClick={() => setShopSection('rigs')}
+              className={`retro-btn py-2.5 text-[9px] ${
+                shopSection === 'rigs' ? 'retro-btn-blue' : 'retro-btn-cream'
+              }`}
+            >
+              {shopSection === 'rigs' ? '▶ ' : ''}BUY RIGS (30)
+              {affordableShopRigsCount > 0 && (
+                <span className="px-1 bg-[#38c958] text-[#0b2412] border border-[#182028] text-[8px]">
+                  {affordableShopRigsCount}
+                </span>
+              )}
+            </button>
+            <button
+              onClick={() => setShopSection('utilities')}
+              className={`retro-btn py-2.5 text-[9px] ${
+                shopSection === 'utilities' ? 'retro-btn-blue' : 'retro-btn-cream'
+              }`}
+            >
+              {shopSection === 'utilities' ? '▶ ' : ''}UTILITIES
+              {affordableUpgradesCount > 0 && (
+                <span className="px-1 bg-[#ffe066] text-[#211604] border border-[#182028] text-[8px]">
+                  {affordableUpgradesCount}
+                </span>
+              )}
+            </button>
+          </div>
+
+          {shopSection === 'rigs' ? (
+            <>
+              {/* Sector Filter Pills */}
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  onClick={() => {
+                    setShopFilter('all');
+                    onClearShopFocus();
+                  }}
+                  className={`px-2 py-1 border-2 border-[#182028] font-pixel text-[7px] cursor-pointer ${
+                    shopFilter === 'all' ? 'bg-[#2968b8] text-white' : 'bg-[#f8f7ee] text-[#182028]'
+                  }`}
+                >
+                  ALL ({SITES.length})
+                </button>
+                <button
+                  onClick={() => {
+                    setShopFilter('affordable');
+                    onClearShopFocus();
+                  }}
+                  className={`px-2 py-1 border-2 border-[#182028] font-pixel text-[7px] cursor-pointer ${
+                    shopFilter === 'affordable'
+                      ? 'bg-[#1c8a3b] text-white'
+                      : 'bg-[#d8f5de] text-[#0f471e]'
+                  }`}
+                >
+                  CAN BUY ({affordableShopRigsCount})
+                </button>
+                {SECTORS.map((sec) => {
+                  const active = shopFilter === sec.id;
+                  return (
+                    <button
+                      key={sec.id}
+                      onClick={() => {
+                        setShopFilter(sec.id);
+                        onClearShopFocus();
+                      }}
+                      style={{
+                        backgroundColor: active ? sec.color : '#f8f7ee',
+                        color: active ? '#ffffff' : '#182028',
+                      }}
+                      className="px-2 py-1 border-2 border-[#182028] font-pixel text-[7px] cursor-pointer"
+                    >
+                      {active ? '▶ ' : ''}
+                      {sec.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Focused Rig Banner when jumped from Element Detail Modal */}
+              {shopFocus && (() => {
+                const focusEl = ELEMENT_BY_SYMBOL[shopFocus.symbol];
+                const focusSite = SITE_BY_ID[shopFocus.siteId];
+                return (
+                  <div className="retro-box bg-[#fff8d6] p-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-base text-[#182028] leading-snug">
+                      <span className="font-pixel text-[8px] text-[#99610b] block">
+                        ▶ RIG FOR {focusEl ? `${focusEl.name.toUpperCase()} (${focusEl.symbol})` : shopFocus.symbol}
+                      </span>
+                      Showing <strong>{focusSite?.name}</strong> directly.
+                    </div>
+                    <button
+                      onClick={() => {
+                        onClearShopFocus();
+                        setShopFilter('all');
+                      }}
+                      className="retro-btn retro-btn-cream px-2.5 py-1.5 text-[8px] shrink-0"
+                    >
+                      SHOW ALL 30 RIGS
+                    </button>
+                  </div>
+                );
+              })()}
+
+              {visibleShopSites.length === 0 ? (
+                <div className="retro-box p-4 text-center text-base text-[#506070]">
+                  No rigs match this filter right now — gather more cash/elements or switch to ALL!
+                </div>
+              ) : (
+                visibleShopSites.map((site) => {
+                  const ownedCount = getRigsBySite(state, site.id).length;
+                  const atCap = ownedCount >= site.maxRigs;
+                  const cost = getBuyRigCost(site.id, ownedCount);
+                  const canBuy = !atCap && canAffordCost(state, cost);
+                  const compatible = ELEMENTS_BY_SITE[site.id] ?? [];
+                  const collectedHere = compatible.filter((e) =>
+                    state.discovered.includes(e.symbol)
+                  ).length;
+                  const selectedSym =
+                    shopSelectedTarget[site.id] ?? compatible[0]?.symbol ?? site.defaultTarget;
+                  const selectedEl = ELEMENT_BY_SYMBOL[selectedSym] ?? compatible[0];
+                  const isHighlighted = shopFocus?.siteId === site.id;
+
+                  return (
+                    <div
+                      key={site.id}
+                      className={`retro-box p-3 ${
+                        isHighlighted ? 'ring-4 ring-[#ffe066]' : ''
+                      }`}
+                    >
+                      {/* Full-Width Shop Rig Title Header (never clips) */}
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 pb-2 mb-2 border-b-2 border-[#d5d2c2]">
+                        <h3 className="font-pixel text-[10px] sm:text-[11px] text-[#182028] leading-relaxed break-words">
+                          {site.name}
+                        </h3>
+                        <span
+                          className="font-pixel text-[8px] px-1.5 py-0.5 border-2 border-[#182028] text-white shrink-0"
+                          style={{ backgroundColor: ownedCount > 0 ? '#1c8a3b' : '#506070' }}
+                        >
+                          OWN {ownedCount}/{site.maxRigs}
+                        </span>
+                      </div>
+
+                      <div className="flex items-start gap-3">
+                        <div className="border-3 border-[#182028] bg-[#e7e5d6] p-0.5 shrink-0 shadow-[2px_2px_0_#182028]">
+                          <SitePixelIcon siteId={site.id} className="w-16 h-16" />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-base text-[#506070] leading-snug">
+                            {site.tagline}
+                          </p>
+                          <div className="text-sm text-[#182028] mt-1.5 flex flex-wrap gap-x-3">
+                            <span>⚡ {site.basePowerMW} MW</span>
+                            <span>
+                              Collected:{' '}
+                              <strong className="text-[#1c8a3b]">
+                                {collectedHere}/{compatible.length}
+                              </strong>
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {!atCap && (
+                        <div className="mt-2.5 retro-screen p-2">
+                          <div className="font-pixel text-[8px] text-[#ffe066] mb-1.5 leading-relaxed">
+                            PICK STARTING ELEMENT ({compatible.length} COMPATIBLE • LV.1 RATE):
+                          </div>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {compatible.map((el) => {
+                              const meta = CATEGORY_META[el.category];
+                              const active = selectedSym === el.symbol;
+                              const isNew = !state.discovered.includes(el.symbol);
+                              const elCycle = getRigCycleSecForElement(state, site.id, 1, el.symbol);
+                              const elRate = getElementMiningRatePerMin(state, site.id, 1, el.symbol);
+                              return (
+                                <button
+                                  key={el.symbol}
+                                  onClick={() =>
+                                    setShopSelectedTarget((prev) => ({
+                                      ...prev,
+                                      [site.id]: el.symbol,
+                                    }))
+                                  }
+                                  style={{
+                                    backgroundColor: active ? meta.border : meta.bg,
+                                    borderColor: active ? '#ffffff' : meta.border,
+                                    color: active ? '#182028' : meta.text,
+                                  }}
+                                  className="px-2 py-1.5 border-2 text-left cursor-pointer"
+                                >
+                                  <div className="flex items-start justify-between gap-1">
+                                    <span className="font-pixel text-[8px] leading-snug break-words min-w-0">
+                                      {active ? '▶' : ''}
+                                      {el.symbol}
+                                    </span>
+                                    {isNew && (
+                                      <span className="font-pixel text-[6px] px-1 bg-[#cc2936] text-white shrink-0">
+                                        NEW
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="text-sm font-bold leading-tight break-words mt-0.5">
+                                    {el.name}
+                                  </div>
+                                  <div className="text-xs leading-tight mt-0.5 opacity-95">
+                                    {formatRate(elRate)} ({elCycle.toFixed(1)}s)
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="mt-2.5 pt-2 border-t-2 border-dashed border-[#9aa7b8]">
+                        {atCap ? (
+                          <div className="text-center font-pixel text-[9px] text-[#99610b] py-1">
+                            ★ MAXIMUM FLEET ({site.maxRigs}) COMMISSIONED ★
+                          </div>
+                        ) : (
+                          <>
+                            <CostPills cost={cost} state={state} onInspectElement={onInspectRequirement} />
+                            <button
+                              onClick={() => {
+                                onBuyRig(site.id, selectedEl.symbol);
+                                onClearShopFocus();
+                                onGoToRigs();
+                              }}
+                              disabled={!canBuy}
+                              className={`retro-btn w-full mt-2.5 py-2.5 text-[9px] ${
+                                canBuy ? 'retro-btn-green' : 'retro-btn-cream'
+                              }`}
+                            >
+                              {canBuy
+                                ? `BUY ${site.shortName.toUpperCase()} #${ownedCount + 1} (MINE ${selectedEl.symbol})`
+                                : `REQUIREMENTS NOT MET`}
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </>
+          ) : (
+            <div className="space-y-3">
+              {UPGRADES.map((upg) => {
+                const level = state.upgrades[upg.id];
+                const isMax = level >= upg.maxLevel;
+                const nextLevel = level + 1;
+                const nextCost = !isMax ? upg.getCost(nextLevel) : null;
+                const canBuy = nextCost ? canAffordCost(state, nextCost) : false;
+
+                // Compute live Before -> After impact against the player's current fleet & grid
+                const nextStatePreview: GameState = {
+                  ...state,
+                  upgrades: { ...state.upgrades, [upg.id]: nextLevel },
+                };
+
+                type StatDiffRow = {
+                  label: string;
+                  before: string;
+                  after: string;
+                  delta: string;
+                };
+
+                const diffRows: StatDiffRow[] = [];
+                let btnLabel = `UPGRADE TO LV.${nextLevel}`;
+
+                if (upg.id === 'generators') {
+                  const nextMaxMW = getMaxPowerMW(nextStatePreview);
+                  const curEff = Math.round(powerEff * 100);
+                  const nextEff = Math.round(getPowerEfficiency(nextStatePreview) * 100);
+                  diffRows.push({
+                    label: 'Max Grid Power',
+                    before: `${maxMW} MW`,
+                    after: `${nextMaxMW} MW`,
+                    delta: `+${nextMaxMW - maxMW} MW`,
+                  });
+                  if (isBrownout) {
+                    diffRows.push({
+                      label: 'Your Fleet Speed',
+                      before: `${curEff}%`,
+                      after: `${nextEff}%`,
+                      delta: nextEff >= 100 ? 'BROWNOUT FIXED' : `+${nextEff - curEff}%`,
+                    });
+                  } else {
+                    const curSpare = Math.max(0, maxMW - usedMW);
+                    const nextSpare = Math.max(0, nextMaxMW - usedMW);
+                    diffRows.push({
+                      label: 'Spare Power',
+                      before: `${curSpare} MW`,
+                      after: `${nextSpare} MW`,
+                      delta: `+${nextSpare - curSpare} MW`,
+                    });
+                  }
+                  btnLabel = `BUILD LV.${nextLevel} (+${nextMaxMW - maxMW} MW)`;
+                } else if (upg.id === 'transmission') {
+                  const nextUsedMW = getUsedPowerMW(nextStatePreview);
+                  const curSavings = Math.min(42, level * 7);
+                  const nextSavings = Math.min(42, nextLevel * 7);
+                  const curCashPct = level * 15;
+                  const nextCashPct = nextLevel * 15;
+                  diffRows.push({
+                    label: 'Fleet Power Draw',
+                    before: `${usedMW} MW (-${curSavings}%)`,
+                    after: `${nextUsedMW} MW (-${nextSavings}%)`,
+                    delta: `-${nextSavings - curSavings}% MW`,
+                  });
+                  diffRows.push({
+                    label: 'Sale & Contract $',
+                    before: `+${curCashPct}%`,
+                    after: `+${nextCashPct}%`,
+                    delta: '+15% CASH',
+                  });
+                  btnLabel = `BUILD LV.${nextLevel} (-7% MW • +15% $)`;
+                } else if (upg.id === 'drills') {
+                  const curSpeedCut = Math.min(45, level * 9);
+                  const nextSpeedCut = Math.min(45, nextLevel * 9);
+                  diffRows.push({
+                    label: 'All Rig Cycle Time',
+                    before: `-${curSpeedCut}%`,
+                    after: `-${nextSpeedCut}%`,
+                    delta: '-9% FASTER',
+                  });
+                  diffRows.push({
+                    label: 'Bonus +1 Unit Chance',
+                    before: `${level * 20}%`,
+                    after: `${nextLevel * 20}%`,
+                    delta: '+20% CHANCE',
+                  });
+                  btnLabel = `BUILD LV.${nextLevel} (-9% TIME • +20% BONUS)`;
+                } else if (upg.id === 'cryo') {
+                  diffRows.push({
+                    label: 'Cyclotron Cooling',
+                    before: `${(level * 2.4).toFixed(1)}/s`,
+                    after: `${(nextLevel * 2.4).toFixed(1)}/s`,
+                    delta: '+2.4/s COOL',
+                  });
+                  diffRows.push({
+                    label: 'Gas & Accel Bonus',
+                    before: `${level * 20}%`,
+                    after: `${nextLevel * 20}%`,
+                    delta: '+20% YIELD',
+                  });
+                  btnLabel = `BUILD LV.${nextLevel} (+COOLING • +20% GAS)`;
+                } else if (upg.id === 'spectrometer') {
+                  diffRows.push({
+                    label: 'Double-Yield (2x)',
+                    before: `${level * 20}%`,
+                    after: `${nextLevel * 20}%`,
+                    delta: '+20% 2X DROP',
+                  });
+                  diffRows.push({
+                    label: 'Avg Harvest Output',
+                    before: `${(1 + level * 0.2).toFixed(2)}x`,
+                    after: `${(1 + nextLevel * 0.2).toFixed(2)}x`,
+                    delta: '+0.20x AVG',
+                  });
+                  btnLabel = `BUILD LV.${nextLevel} (+20% DOUBLE YIELD)`;
+                }
+
+                return (
+                  <div key={upg.id} className="retro-box p-3">
+                    {/* Full-Width Utility Title Header (never clips) */}
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 pb-2 mb-2 border-b-2 border-[#d5d2c2]">
+                      <h3 className="font-pixel text-[10px] sm:text-[11px] text-[#182028] leading-relaxed break-words">
+                        {upg.name}
+                      </h3>
+                      <span className="font-pixel text-[8px] px-1.5 py-0.5 bg-[#2968b8] border-2 border-[#182028] text-white shrink-0">
+                        LV.{level}/{upg.maxLevel}
+                      </span>
+                    </div>
+
+                    <div className="flex items-start gap-3">
+                      <div className="border-3 border-[#182028] bg-[#e7e5d6] p-0.5 shrink-0 shadow-[2px_2px_0_#182028]">
+                        <UpgradePixelIcon id={upg.id} className="w-12 h-12" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-base text-[#506070] leading-snug">
+                          {upg.shortDesc}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Crystal-Clear Before -> After Upgrade Effect Table */}
+                    {!isMax ? (
+                      <div className="mt-2.5 retro-inset p-2 space-y-1.5">
+                        <div className="font-pixel text-[7px] text-[#506070]">
+                          WHAT CHANGES AT LV.{nextLevel}:
+                        </div>
+                        {diffRows.map((row) => (
+                          <div
+                            key={row.label}
+                            className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-base leading-tight border-t border-[#c7c5b5] pt-1 first:border-t-0 first:pt-0"
+                          >
+                            <span className="text-[#182028] font-bold">{row.label}</span>
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[#506070]">{row.before}</span>
+                              <span className="text-[#182028] font-bold">→</span>
+                              <span className="text-[#1c8a3b] font-bold">{row.after}</span>
+                              <span className="px-1.5 py-0.5 bg-[#d8f5de] border border-[#1f8a3c] text-[#0f471e] font-pixel text-[7px]">
+                                {row.delta}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="mt-2.5 retro-inset p-2 text-base font-bold text-[#1c8a3b]">
+                        Active Bonus: {upg.effectSummary(level)}
+                      </div>
+                    )}
+
+                    {!isMax && nextCost ? (
+                      <div className="mt-2.5 pt-2 border-t-2 border-dashed border-[#9aa7b8]">
+                        <div className="mb-2">
+                          <CostPills cost={nextCost} state={state} onInspectElement={onInspectRequirement} />
+                        </div>
+                        <button
+                          onClick={() => onBuyUpgrade(upg.id)}
+                          disabled={!canBuy}
+                          className={`retro-btn w-full py-2.5 text-[8px] sm:text-[9px] ${
+                            canBuy ? 'retro-btn-green' : 'retro-btn-cream'
+                          }`}
+                        >
+                          {canBuy ? btnLabel : `NEED MATERIALS FOR LV.${nextLevel}`}
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="mt-2 pt-2 border-t-2 border-dashed border-[#9aa7b8] text-center font-pixel text-[9px] text-[#99610b]">
+                        ★ UTILITY MAXED ★
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

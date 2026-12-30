@@ -1,0 +1,1121 @@
+import { ELEMENTS, ELEMENT_BY_SYMBOL, ELEMENTS_BY_SITE } from '../data/elements';
+import {
+  BASE_POWER_CAPACITY_MW,
+  CONTRACT_TEMPLATES,
+  POWER_PER_GENERATOR_MW,
+  SITE_BY_ID,
+  UPGRADE_BY_ID,
+  getBuyRigCost,
+  getRigLevelUpCost,
+} from '../data/gameConfig';
+import type {
+  ElementDef,
+  GameState,
+  MarketEntry,
+  MunicipalContract,
+  OfflineReport,
+  OwnedRig,
+  ResourceCost,
+  SiteId,
+  UpgradeId,
+} from '../types/game';
+
+export const SAVE_STORAGE_KEY = 'mendeleev_municipal_works_v1';
+export const MARKET_TICK_MS = 15_000;
+export const OFFLINE_CAP_SEC = 7_200; // 2 hours
+const SAVE_VERSION = 3;
+
+const LEGACY_SITE_MAP: Record<string, SiteId> = {
+  quarry: 'surface_quarry',
+  brine: 'brine_pond',
+  air: 'air_tower',
+  deep_drill: 'titanium_bore',
+  accelerator: 'isotope_breeder',
+};
+
+/**
+ * Every rig type has at most 4 compatible elements, all available immediately from Level 1.
+ * Upgrading a rig ONLY makes it mine faster — it never locks/unlocks elements.
+ */
+export function getCompatibleElements(siteId: SiteId): ElementDef[] {
+  return ELEMENTS_BY_SITE[siteId] ?? [];
+}
+
+export function getRigLevelSpeedMultiplier(level: number): number {
+  return Number((1 + Math.max(0, level - 1) * 0.35).toFixed(2));
+}
+
+export function getRigsBySite(state: GameState, siteId: SiteId): OwnedRig[] {
+  return state.rigs.filter((r) => r.siteId === siteId);
+}
+
+export function isAcceleratorSite(siteId: SiteId): boolean {
+  return SITE_BY_ID[siteId]?.sector === 'accelerator';
+}
+
+export function getMaxPowerMW(state: GameState): number {
+  return BASE_POWER_CAPACITY_MW + state.upgrades.generators * POWER_PER_GENERATOR_MW;
+}
+
+export function getTransmissionSavingsFactor(state: GameState): number {
+  return 1 - Math.min(0.42, state.upgrades.transmission * 0.07);
+}
+
+export function getRigPowerMW(state: GameState, rig: OwnedRig): number {
+  const site = SITE_BY_ID[rig.siteId];
+  const raw = site.basePowerMW + (rig.level - 1) * site.powerPerLevelMW;
+  return Math.max(1, Math.round(raw * getTransmissionSavingsFactor(state)));
+}
+
+export function getUsedPowerMW(state: GameState): number {
+  let raw = 0;
+  for (const rig of state.rigs) {
+    const site = SITE_BY_ID[rig.siteId];
+    raw += site.basePowerMW + (rig.level - 1) * site.powerPerLevelMW;
+  }
+  return Math.max(0, Math.round(raw * getTransmissionSavingsFactor(state)));
+}
+
+export function getPowerEfficiency(state: GameState): number {
+  const used = getUsedPowerMW(state);
+  const max = getMaxPowerMW(state);
+  if (used <= max || used === 0) return 1;
+  return Math.max(0.25, max / used);
+}
+
+export function getCashYieldMultiplier(state: GameState): number {
+  return 1 + state.upgrades.transmission * 0.15;
+}
+
+/**
+ * Distinct per-element mining time multiplier within its rig type so each of the
+ * 3-4 compatible elements on a rig visibly mines at a different speed based on value & atomic weight.
+ */
+export function getElementCycleFactor(symbol: string): number {
+  const el = ELEMENT_BY_SYMBOL[symbol];
+  if (!el) return 1.0;
+
+  const siteElements = [...(ELEMENTS_BY_SITE[el.siteId] ?? [el])].sort(
+    (a, b) => a.baseValue - b.baseValue || a.z - b.z
+  );
+  const rankIdx = Math.max(0, siteElements.findIndex((e) => e.symbol === symbol));
+  const spread = siteElements.length > 1 ? rankIdx / (siteElements.length - 1) : 0.5;
+
+  // Deterministic spread from ~0.76x (fastest abundant element on rig) to ~1.58x (slowest rarest on rig)
+  const weightNudge = ((el.z % 5) - 2) * 0.03;
+  return Number(Math.max(0.7, 0.78 + spread * 0.76 + weightNudge).toFixed(2));
+}
+
+export const MINING_PACE_MULTIPLIER = 10;
+
+export function getRigCycleSecForElement(
+  state: GameState,
+  siteId: SiteId,
+  level: number,
+  symbol: string
+): number {
+  const site = SITE_BY_ID[siteId];
+  const drillFactor = Math.max(0.45, 1 - state.upgrades.drills * 0.09);
+  const levelSpeed = getRigLevelSpeedMultiplier(level);
+  const elementFactor = getElementCycleFactor(symbol);
+  const powerEff = getPowerEfficiency(state);
+  return Math.max(
+    4.5,
+    (site.baseCycleSec * MINING_PACE_MULTIPLIER * elementFactor * drillFactor) /
+      (levelSpeed * powerEff)
+  );
+}
+
+export function getExpectedYieldPerCycle(
+  state: GameState,
+  siteId: SiteId
+): number {
+  let avg = 1;
+  avg += state.upgrades.drills * 0.2;
+  const sector = SITE_BY_ID[siteId]?.sector;
+  if (sector === 'air' || sector === 'accelerator') {
+    avg += state.upgrades.cryo * 0.2;
+  }
+  const doubleChance = Math.min(1, state.upgrades.spectrometer * 0.2);
+  avg *= 1 + doubleChance;
+  return avg;
+}
+
+export function getElementMiningRatePerMin(
+  state: GameState,
+  siteId: SiteId,
+  level: number,
+  symbol: string
+): number {
+  const cycleSec = getRigCycleSecForElement(state, siteId, level, symbol);
+  const avgYield = getExpectedYieldPerCycle(state, siteId);
+  return (60 / cycleSec) * avgYield;
+}
+
+export function getRigCycleSec(state: GameState, rig: OwnedRig): number {
+  return getRigCycleSecForElement(state, rig.siteId, rig.level, rig.targetSymbol);
+}
+
+export function getElementMarketPrice(state: GameState, symbol: string): number {
+  const el = ELEMENT_BY_SYMBOL[symbol];
+  if (!el) return 1;
+  const mult = state.market[symbol]?.multiplier ?? 1;
+  return Math.max(1, Math.round(el.baseValue * mult * getCashYieldMultiplier(state)));
+}
+
+export function canAffordCost(state: GameState, cost: ResourceCost): boolean {
+  if (cost.cash && state.cash < cost.cash) return false;
+  if (cost.elements) {
+    for (const [sym, req] of Object.entries(cost.elements)) {
+      if ((state.inventory[sym] ?? 0) < req) return false;
+    }
+  }
+  if (cost.minUpgrade) {
+    if (state.upgrades[cost.minUpgrade.id] < cost.minUpgrade.level) return false;
+  }
+  if (cost.minPowerCapacity) {
+    if (getMaxPowerMW(state) < cost.minPowerCapacity) return false;
+  }
+  return true;
+}
+
+export function deductCost(state: GameState, cost: ResourceCost): GameState {
+  const nextInv = { ...state.inventory };
+  if (cost.elements) {
+    for (const [sym, req] of Object.entries(cost.elements)) {
+      nextInv[sym] = Math.max(0, (nextInv[sym] ?? 0) - req);
+    }
+  }
+  return {
+    ...state,
+    cash: Math.max(0, state.cash - (cost.cash ?? 0)),
+    inventory: nextInv,
+  };
+}
+
+function createInitialMarket(): Record<string, MarketEntry> {
+  const market: Record<string, MarketEntry> = {};
+  for (const el of ELEMENTS) {
+    const mult = Number((0.85 + Math.random() * 0.4).toFixed(2));
+    market[el.symbol] = {
+      multiplier: mult,
+      prevMultiplier: mult,
+      trend: 'flat',
+    };
+  }
+  return market;
+}
+
+export function tickMarket(
+  current: Record<string, MarketEntry>
+): Record<string, MarketEntry> {
+  const next: Record<string, MarketEntry> = {};
+  for (const el of ELEMENTS) {
+    const prev = current[el.symbol]?.multiplier ?? 1.0;
+    const pull = (1.08 - prev) * 0.22;
+    const swing = (Math.random() - 0.5) * 0.36;
+    const raw = Math.min(1.6, Math.max(0.7, prev + pull + swing));
+    const multiplier = Number(raw.toFixed(2));
+    const diff = multiplier - prev;
+    const trend: MarketEntry['trend'] =
+      diff > 0.02 ? 'up' : diff < -0.02 ? 'down' : 'flat';
+    next[el.symbol] = {
+      multiplier,
+      prevMultiplier: prev,
+      trend,
+    };
+  }
+  return next;
+}
+
+export function getObtainableElements(state: GameState): string[] {
+  const set = new Set<string>();
+  for (const rig of state.rigs) {
+    for (const el of getCompatibleElements(rig.siteId)) {
+      set.add(el.symbol);
+    }
+  }
+  return set.size > 0 ? Array.from(set) : ['C', 'O', 'Fe', 'Cu'];
+}
+
+export function generateContract(
+  state: GameState,
+  avoidTitles: string[] = []
+): MunicipalContract {
+  const obtainable = getObtainableElements(state);
+  const discoveredObtainable = obtainable.filter((s) => state.discovered.includes(s));
+  const pool = discoveredObtainable.length >= 2 ? discoveredObtainable : obtainable;
+
+  const picked: string[] = [];
+  const targetCount = pool.length >= 3 && Math.random() > 0.2 ? 2 : 1;
+  const candidates = [...pool].sort(() => Math.random() - 0.5);
+
+  for (const sym of candidates) {
+    if (picked.length >= targetCount) break;
+    if (!picked.includes(sym)) picked.push(sym);
+  }
+  if (picked.length === 0) picked.push('Cu');
+
+  const requirements = picked.map((sym) => {
+    const el = ELEMENT_BY_SYMBOL[sym];
+    const baseQty =
+      el.tier === 1 ? 8 : el.tier === 2 ? 5 : el.tier === 3 ? 3 : el.tier === 4 ? 2 : 1;
+    const scale = Math.max(1, Math.floor(1 + state.discovered.length / 45));
+    const amount = Math.max(
+      1,
+      Math.round(baseQty * scale * (0.8 + Math.random() * 0.55))
+    );
+    return { symbol: sym, amount };
+  });
+
+  const baseSum = requirements.reduce(
+    (sum, r) => sum + ELEMENT_BY_SYMBOL[r.symbol].baseValue * r.amount,
+    0
+  );
+  const repBonus = 1 + Math.min(0.65, state.stats.reputation / 900);
+  const cashReward = Math.max(
+    45,
+    Math.round(baseSum * (1.6 + Math.random() * 0.3) * repBonus)
+  );
+  const maxTier = Math.max(...requirements.map((r) => ELEMENT_BY_SYMBOL[r.symbol].tier));
+  const reputationReward = 8 + maxTier * 6;
+
+  const availableTemplates = CONTRACT_TEMPLATES.filter((t) => !avoidTitles.includes(t.title));
+  const tpl =
+    availableTemplates[Math.floor(Math.random() * availableTemplates.length)] ??
+    CONTRACT_TEMPLATES[0];
+
+  return {
+    id: `c_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    title: tpl.title,
+    flavor: tpl.flavor,
+    requirements,
+    cashReward,
+    reputationReward,
+  };
+}
+
+export function createInitialState(now = Date.now()): GameState {
+  const starterRig: OwnedRig = {
+    id: 'rig_surface_quarry_1',
+    siteId: 'surface_quarry',
+    rigNumber: 1,
+    level: 1,
+    targetSymbol: 'Cu',
+    progressSec: 0,
+    autoSell: false,
+    lastYield: null,
+  };
+
+  const base: GameState = {
+    version: SAVE_VERSION,
+    cash: 50,
+    inventory: {},
+    discovered: [],
+    rigs: [starterRig],
+    upgrades: {
+      generators: 0,
+      transmission: 0,
+      drills: 0,
+      cryo: 0,
+      spectrometer: 0,
+    },
+    market: createInitialMarket(),
+    marketNextTickAt: now + MARKET_TICK_MS,
+    contracts: [],
+    acceleratorHeat: 0,
+    acceleratorOverheated: false,
+    soundEnabled: true,
+    scanlinesEnabled: false,
+    stats: {
+      totalCashEarned: 0,
+      totalElementsSold: 0,
+      totalHarvests: 0,
+      contractsCompleted: 0,
+      playTimeSec: 0,
+      reputation: 0,
+      lastOfflineSummary: null,
+    },
+    lastTickAt: now,
+  };
+
+  // Starter contracts strictly use the 4 Surface Quarry elements (C, O, Fe, Cu)
+  base.contracts = [
+    {
+      id: 'starter_1',
+      title: 'Town Lamp Brackets',
+      flavor: 'Forging iron brackets and copper clips for Main Street.',
+      requirements: [
+        { symbol: 'Fe', amount: 4 },
+        { symbol: 'Cu', amount: 4 },
+      ],
+      cashReward: 95,
+      reputationReward: 12,
+    },
+    {
+      id: 'starter_2',
+      title: 'Foundry Coke & Blast',
+      flavor: 'Pure carbon and oxygen canisters for the municipal smelter.',
+      requirements: [
+        { symbol: 'C', amount: 5 },
+        { symbol: 'O', amount: 5 },
+      ],
+      cashReward: 85,
+      reputationReward: 12,
+    },
+    {
+      id: 'starter_3',
+      title: 'Telegraph Copper Coil',
+      flavor: 'Copper windings and iron anchors for the valley dispatch.',
+      requirements: [
+        { symbol: 'Cu', amount: 5 },
+        { symbol: 'C', amount: 4 },
+      ],
+      cashReward: 105,
+      reputationReward: 14,
+    },
+  ];
+
+  return base;
+}
+
+export const FIRST_DISCOVERY_BONUS = 100;
+export const DISCOVERY_BONUS_GROWTH = 1.25;
+
+/**
+ * Compounding first-discovery cash bonus (+25% per new element):
+ * 1st new element = $100, 2nd = $125, 3rd = $156, 4th = $195, ..., n-th = round($100 * 1.25^(n-1)).
+ */
+export function getDiscoveryBonus(discoveredCountBefore: number): number {
+  return Math.round(
+    FIRST_DISCOVERY_BONUS *
+      Math.pow(DISCOVERY_BONUS_GROWTH, Math.max(0, Math.floor(discoveredCountBefore)))
+  );
+}
+
+/**
+ * Deterministic targeted mining: a rig ONLY mines its selected compatible element!
+ * Leveling up a rig strictly makes it cycle faster (never unlocks elements).
+ */
+function rollRigHarvest(
+  state: GameState,
+  rig: OwnedRig,
+  discoveredSet: Set<string>
+): { symbol: string; amount: number; isNew: boolean; discoveryBonus: number } {
+  const compatible = getCompatibleElements(rig.siteId);
+  const targetEl =
+    compatible.find((e) => e.symbol === rig.targetSymbol) ??
+    compatible[0] ??
+    ELEMENT_BY_SYMBOL[SITE_BY_ID[rig.siteId].defaultTarget];
+
+  let amount = 1;
+  if (Math.random() < state.upgrades.drills * 0.2) amount += 1;
+  const sector = SITE_BY_ID[rig.siteId]?.sector;
+  if ((sector === 'air' || sector === 'accelerator') && Math.random() < state.upgrades.cryo * 0.2) {
+    amount += 1;
+  }
+  if (Math.random() < state.upgrades.spectrometer * 0.2) {
+    amount *= 2;
+  }
+
+  const isNew = !discoveredSet.has(targetEl.symbol);
+  let discoveryBonus = 0;
+  if (isNew) {
+    discoveryBonus = getDiscoveryBonus(discoveredSet.size);
+    discoveredSet.add(targetEl.symbol);
+  }
+
+  return { symbol: targetEl.symbol, amount, isNew, discoveryBonus };
+}
+
+export interface StepResult {
+  nextState: GameState;
+  newDiscoveries: string[];
+  discoveryBonusEarned: number;
+  autoSoldCash: number;
+  harvestedRigIds: string[];
+}
+
+export function stepGame(state: GameState, deltaSec: number, now = Date.now()): StepResult {
+  const nextInv: Record<string, number> = { ...state.inventory };
+  const discoveredSet = new Set<string>(state.discovered);
+  const newDiscoveries: string[] = [];
+  const harvestedRigIds: string[] = [];
+  let discoveryBonusEarned = 0;
+  let autoSoldCash = 0;
+  let autoSoldItems = 0;
+
+  let accelHeat = state.acceleratorHeat;
+  let accelOverheated = state.acceleratorOverheated;
+  let harvestsAdded = 0;
+
+  const accelRigs = state.rigs.filter((r) => isAcceleratorSite(r.siteId));
+  if (accelRigs.length > 0) {
+    if (accelOverheated) {
+      accelHeat = Math.max(0, accelHeat - deltaSec * (9 + state.upgrades.cryo * 2.4));
+      if (accelHeat <= 20) accelOverheated = false;
+    } else {
+      const heatGen = accelRigs.reduce((sum, r) => sum + 1.2 + r.level * 0.35, 0);
+      const heatCool = state.upgrades.cryo * 2.4;
+      accelHeat = Math.min(100, Math.max(0, accelHeat + (heatGen - heatCool) * deltaSec));
+      if (accelHeat >= 100) accelOverheated = true;
+    }
+  }
+
+  const nextRigs: OwnedRig[] = state.rigs.map((rig) => {
+    if (isAcceleratorSite(rig.siteId) && accelOverheated) {
+      return rig;
+    }
+
+    const cycleSec = getRigCycleSec(state, rig);
+    let progress = rig.progressSec + deltaSec;
+    let lastYield = rig.lastYield;
+
+    if (progress >= cycleSec) {
+      const completions = Math.min(5, Math.floor(progress / cycleSec));
+      progress -= completions * cycleSec;
+      let totalAmt = 0;
+      let anyNew = false;
+      let rigDiscoveryBonus = 0;
+      let rigSoldCash = 0;
+      let minedSym = rig.targetSymbol;
+
+      for (let c = 0; c < completions; c++) {
+        const res = rollRigHarvest(state, rig, discoveredSet);
+        minedSym = res.symbol;
+        totalAmt += res.amount;
+        if (rig.autoSell) {
+          const earned = getElementMarketPrice(state, res.symbol) * res.amount;
+          rigSoldCash += earned;
+          autoSoldCash += earned;
+          autoSoldItems += res.amount;
+        } else {
+          nextInv[res.symbol] = (nextInv[res.symbol] ?? 0) + res.amount;
+        }
+        if (res.isNew) {
+          anyNew = true;
+          rigDiscoveryBonus += res.discoveryBonus;
+          discoveryBonusEarned += res.discoveryBonus;
+          newDiscoveries.push(res.symbol);
+        }
+        harvestsAdded += 1;
+      }
+
+      lastYield = {
+        symbol: minedSym,
+        amount: totalAmt,
+        isNew: anyNew,
+        discoveryBonus: rigDiscoveryBonus > 0 ? rigDiscoveryBonus : undefined,
+        soldFor: rigSoldCash > 0 ? rigSoldCash : undefined,
+      };
+      harvestedRigIds.push(rig.id);
+    }
+
+    return {
+      ...rig,
+      progressSec: progress,
+      lastYield,
+    };
+  });
+
+  let nextMarket = state.market;
+  let nextMarketTickAt = state.marketNextTickAt;
+  if (now >= state.marketNextTickAt) {
+    nextMarket = tickMarket(state.market);
+    nextMarketTickAt = now + MARKET_TICK_MS;
+  }
+
+  const totalCashGain = discoveryBonusEarned + autoSoldCash;
+
+  const nextState: GameState = {
+    ...state,
+    cash: state.cash + totalCashGain,
+    inventory: nextInv,
+    discovered: Array.from(discoveredSet),
+    rigs: nextRigs,
+    market: nextMarket,
+    marketNextTickAt: nextMarketTickAt,
+    acceleratorHeat: accelHeat,
+    acceleratorOverheated: accelOverheated,
+    stats: {
+      ...state.stats,
+      totalCashEarned: state.stats.totalCashEarned + totalCashGain,
+      totalElementsSold: state.stats.totalElementsSold + autoSoldItems,
+      totalHarvests: state.stats.totalHarvests + harvestsAdded,
+      playTimeSec: state.stats.playTimeSec + deltaSec,
+    },
+    lastTickAt: now,
+  };
+
+  return { nextState, newDiscoveries, discoveryBonusEarned, autoSoldCash, harvestedRigIds };
+}
+
+export function getRigBoostCost(state: GameState, rig: OwnedRig): number {
+  if (isAcceleratorSite(rig.siteId) && state.acceleratorOverheated) return 0;
+  const targetEl = ELEMENT_BY_SYMBOL[rig.targetSymbol];
+  const baseVal = targetEl?.baseValue ?? 4;
+  return Math.max(2, Math.round(baseVal * 0.45 * (1 + (rig.level - 1) * 0.2)));
+}
+
+export interface BoostResult extends StepResult {
+  insufficientCash?: boolean;
+  costPaid: number;
+}
+
+export function boostRig(state: GameState, rigId: string): BoostResult {
+  const rig = state.rigs.find((r) => r.id === rigId);
+  if (!rig) {
+    return {
+      nextState: state,
+      newDiscoveries: [],
+      discoveryBonusEarned: 0,
+      autoSoldCash: 0,
+      harvestedRigIds: [],
+      costPaid: 0,
+    };
+  }
+
+  if (isAcceleratorSite(rig.siteId) && state.acceleratorOverheated) {
+    const cooled = Math.max(0, state.acceleratorHeat - 28);
+    return {
+      nextState: {
+        ...state,
+        acceleratorHeat: cooled,
+        acceleratorOverheated: cooled > 20,
+      },
+      newDiscoveries: [],
+      discoveryBonusEarned: 0,
+      autoSoldCash: 0,
+      harvestedRigIds: [],
+      costPaid: 0,
+    };
+  }
+
+  const boostCost = getRigBoostCost(state, rig);
+  if (state.cash < boostCost) {
+    return {
+      nextState: state,
+      newDiscoveries: [],
+      discoveryBonusEarned: 0,
+      autoSoldCash: 0,
+      harvestedRigIds: [],
+      insufficientCash: true,
+      costPaid: 0,
+    };
+  }
+
+  const cycleSec = getRigCycleSec(state, rig);
+  const boostAmount = Math.max(1.5, cycleSec * 0.12);
+  const nextInv = { ...state.inventory };
+  const discoveredSet = new Set<string>(state.discovered);
+  const newDiscoveries: string[] = [];
+  const harvestedRigIds: string[] = [];
+  let discoveryBonusEarned = 0;
+  let autoSoldCash = 0;
+  let autoSoldItems = 0;
+
+  let progress = rig.progressSec + boostAmount;
+  let lastYield = rig.lastYield;
+  let harvestsAdded = 0;
+
+  if (progress >= cycleSec) {
+    progress -= cycleSec;
+    const res = rollRigHarvest(state, rig, discoveredSet);
+    if (rig.autoSell) {
+      autoSoldCash = getElementMarketPrice(state, res.symbol) * res.amount;
+      autoSoldItems = res.amount;
+    } else {
+      nextInv[res.symbol] = (nextInv[res.symbol] ?? 0) + res.amount;
+    }
+    if (res.isNew) {
+      newDiscoveries.push(res.symbol);
+      discoveryBonusEarned += res.discoveryBonus;
+    }
+    lastYield = {
+      symbol: res.symbol,
+      amount: res.amount,
+      isNew: res.isNew,
+      discoveryBonus: res.discoveryBonus > 0 ? res.discoveryBonus : undefined,
+      soldFor: autoSoldCash > 0 ? autoSoldCash : undefined,
+    };
+    harvestsAdded = 1;
+    harvestedRigIds.push(rig.id);
+  }
+
+  const nextRigs = state.rigs.map((r) =>
+    r.id === rigId ? { ...r, progressSec: progress, lastYield } : r
+  );
+
+  const totalCashGain = discoveryBonusEarned + autoSoldCash;
+
+  return {
+    nextState: {
+      ...state,
+      cash: Math.max(0, state.cash - boostCost) + totalCashGain,
+      inventory: nextInv,
+      discovered: Array.from(discoveredSet),
+      rigs: nextRigs,
+      stats: {
+        ...state.stats,
+        totalCashEarned: state.stats.totalCashEarned + totalCashGain,
+        totalElementsSold: state.stats.totalElementsSold + autoSoldItems,
+        totalHarvests: state.stats.totalHarvests + harvestsAdded,
+      },
+    },
+    newDiscoveries,
+    discoveryBonusEarned,
+    autoSoldCash,
+    harvestedRigIds,
+    costPaid: boostCost,
+  };
+}
+
+export function setRigTargetElement(
+  state: GameState,
+  rigId: string,
+  targetSymbol: string
+): GameState | null {
+  const rig = state.rigs.find((r) => r.id === rigId);
+  if (!rig) return null;
+  const compatible = getCompatibleElements(rig.siteId);
+  if (!compatible.some((e) => e.symbol === targetSymbol)) return null;
+  if (rig.targetSymbol === targetSymbol) return state;
+
+  return {
+    ...state,
+    rigs: state.rigs.map((r) =>
+      r.id === rigId ? { ...r, targetSymbol, progressSec: 0 } : r
+    ),
+  };
+}
+
+export function toggleRigAutoSell(state: GameState, rigId: string): GameState | null {
+  const rig = state.rigs.find((r) => r.id === rigId);
+  if (!rig) return null;
+
+  return {
+    ...state,
+    rigs: state.rigs.map((r) =>
+      r.id === rigId ? { ...r, autoSell: !r.autoSell } : r
+    ),
+  };
+}
+
+export function buyNewRig(
+  state: GameState,
+  siteId: SiteId,
+  initialTargetSymbol?: string
+): { nextState: GameState; newRig: OwnedRig } | null {
+  const def = SITE_BY_ID[siteId];
+  const existingOfSite = getRigsBySite(state, siteId);
+  if (existingOfSite.length >= def.maxRigs) return null;
+
+  const cost = getBuyRigCost(siteId, existingOfSite.length);
+  if (!canAffordCost(state, cost)) return null;
+
+  const compatible = getCompatibleElements(siteId);
+  const chosenTarget =
+    initialTargetSymbol && compatible.some((e) => e.symbol === initialTargetSymbol)
+      ? initialTargetSymbol
+      : compatible[0]?.symbol ?? def.defaultTarget;
+
+  const nextNum =
+    existingOfSite.reduce((max, r) => Math.max(max, r.rigNumber), 0) + 1;
+
+  const newRig: OwnedRig = {
+    id: `rig_${siteId}_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+    siteId,
+    rigNumber: nextNum,
+    level: 1,
+    targetSymbol: chosenTarget,
+    progressSec: 0,
+    autoSell: false,
+    lastYield: null,
+  };
+
+  const paid = deductCost(state, cost);
+  return {
+    nextState: {
+      ...paid,
+      rigs: [...paid.rigs, newRig],
+    },
+    newRig,
+  };
+}
+
+export function levelUpRig(state: GameState, rigId: string): GameState | null {
+  const rig = state.rigs.find((r) => r.id === rigId);
+  if (!rig) return null;
+  const def = SITE_BY_ID[rig.siteId];
+  if (rig.level >= def.maxLevel) return null;
+
+  const nextLevel = rig.level + 1;
+  const cost = getRigLevelUpCost(rig.siteId, nextLevel);
+  if (!canAffordCost(state, cost)) return null;
+
+  const paid = deductCost(state, cost);
+  return {
+    ...paid,
+    rigs: paid.rigs.map((r) => (r.id === rigId ? { ...r, level: nextLevel } : r)),
+  };
+}
+
+export function purchaseUpgrade(state: GameState, upgradeId: UpgradeId): GameState | null {
+  const def = UPGRADE_BY_ID[upgradeId];
+  const currentLevel = state.upgrades[upgradeId];
+  if (currentLevel >= def.maxLevel) return null;
+  const nextLevel = currentLevel + 1;
+  const cost = def.getCost(nextLevel);
+  if (!canAffordCost(state, cost)) return null;
+
+  const paid = deductCost(state, cost);
+  return {
+    ...paid,
+    upgrades: {
+      ...paid.upgrades,
+      [upgradeId]: nextLevel,
+    },
+  };
+}
+
+export function sellElement(
+  state: GameState,
+  symbol: string,
+  amountRequested: number
+): { nextState: GameState; sold: number; earned: number } | null {
+  const owned = state.inventory[symbol] ?? 0;
+  const sold = Math.min(owned, Math.max(0, Math.floor(amountRequested)));
+  if (sold <= 0) return null;
+
+  const unitPrice = getElementMarketPrice(state, symbol);
+  const earned = unitPrice * sold;
+  return {
+    nextState: {
+      ...state,
+      cash: state.cash + earned,
+      inventory: {
+        ...state.inventory,
+        [symbol]: owned - sold,
+      },
+      stats: {
+        ...state.stats,
+        totalCashEarned: state.stats.totalCashEarned + earned,
+        totalElementsSold: state.stats.totalElementsSold + sold,
+      },
+    },
+    sold,
+    earned,
+  };
+}
+
+export function completeContract(
+  state: GameState,
+  contractId: string
+): { nextState: GameState; cashEarned: number; repEarned: number } | null {
+  const idx = state.contracts.findIndex((c) => c.id === contractId);
+  if (idx === -1) return null;
+  const contract = state.contracts[idx];
+
+  for (const req of contract.requirements) {
+    if ((state.inventory[req.symbol] ?? 0) < req.amount) return null;
+  }
+
+  const nextInv = { ...state.inventory };
+  let totalDelivered = 0;
+  for (const req of contract.requirements) {
+    nextInv[req.symbol] = (nextInv[req.symbol] ?? 0) - req.amount;
+    totalDelivered += req.amount;
+  }
+
+  const cashEarned = Math.round(contract.cashReward * getCashYieldMultiplier(state));
+  const repEarned = contract.reputationReward;
+
+  const intermediate: GameState = {
+    ...state,
+    cash: state.cash + cashEarned,
+    inventory: nextInv,
+    stats: {
+      ...state.stats,
+      totalCashEarned: state.stats.totalCashEarned + cashEarned,
+      totalElementsSold: state.stats.totalElementsSold + totalDelivered,
+      contractsCompleted: state.stats.contractsCompleted + 1,
+      reputation: state.stats.reputation + repEarned,
+    },
+  };
+
+  const otherTitles = state.contracts
+    .filter((c) => c.id !== contractId)
+    .map((c) => c.title);
+  const replacement = generateContract(intermediate, otherTitles);
+  const nextContracts = [...state.contracts];
+  nextContracts[idx] = replacement;
+
+  return {
+    nextState: {
+      ...intermediate,
+      contracts: nextContracts,
+    },
+    cashEarned,
+    repEarned,
+  };
+}
+
+export function calculateOfflineProgress(
+  state: GameState,
+  now = Date.now()
+): { nextState: GameState; report: OfflineReport | null } {
+  const rawElapsed = Math.floor((now - state.lastTickAt) / 1000);
+  if (rawElapsed < 30) {
+    return {
+      nextState: { ...state, lastTickAt: now },
+      report: null,
+    };
+  }
+
+  const capped = rawElapsed > OFFLINE_CAP_SEC;
+  const elapsedSec = Math.min(rawElapsed, OFFLINE_CAP_SEC);
+
+  const nextInv = { ...state.inventory };
+  const discoveredSet = new Set<string>(state.discovered);
+  const elementsGained: Record<string, number> = {};
+  const newDiscoveries: string[] = [];
+  let discoveryBonusEarned = 0;
+  let autoSoldCash = 0;
+  let autoSoldCount = 0;
+  let totalItems = 0;
+  let totalHarvestsAdded = 0;
+
+  for (const rig of state.rigs) {
+    let effectiveSec = elapsedSec;
+    if (isAcceleratorSite(rig.siteId)) {
+      const heatGen = 1.2 + rig.level * 0.35;
+      const heatCool = state.upgrades.cryo * 2.4;
+      if (heatGen > heatCool) effectiveSec = Math.floor(elapsedSec * 0.55);
+    }
+
+    const cycleSec = getRigCycleSec(state, rig);
+    const cycles = Math.min(240, Math.floor((effectiveSec * 0.8) / cycleSec));
+
+    for (let c = 0; c < cycles; c++) {
+      const res = rollRigHarvest(state, rig, discoveredSet);
+      if (rig.autoSell) {
+        autoSoldCash += getElementMarketPrice(state, res.symbol) * res.amount;
+        autoSoldCount += res.amount;
+      } else {
+        nextInv[res.symbol] = (nextInv[res.symbol] ?? 0) + res.amount;
+        elementsGained[res.symbol] = (elementsGained[res.symbol] ?? 0) + res.amount;
+      }
+      totalItems += res.amount;
+      if (res.isNew) {
+        newDiscoveries.push(res.symbol);
+        discoveryBonusEarned += res.discoveryBonus;
+      }
+      totalHarvestsAdded += 1;
+    }
+  }
+
+  if (totalItems === 0) {
+    return {
+      nextState: { ...state, lastTickAt: now },
+      report: null,
+    };
+  }
+
+  const totalCashGain = discoveryBonusEarned + autoSoldCash;
+
+  const nextState: GameState = {
+    ...state,
+    cash: state.cash + totalCashGain,
+    inventory: nextInv,
+    discovered: Array.from(discoveredSet),
+    market: tickMarket(state.market),
+    marketNextTickAt: now + MARKET_TICK_MS,
+    lastTickAt: now,
+    stats: {
+      ...state.stats,
+      totalCashEarned: state.stats.totalCashEarned + totalCashGain,
+      totalElementsSold: state.stats.totalElementsSold + autoSoldCount,
+      totalHarvests: state.stats.totalHarvests + totalHarvestsAdded,
+      lastOfflineSummary: {
+        timestamp: now,
+        elapsedSec,
+        totalItems,
+      },
+    },
+  };
+
+  return {
+    nextState,
+    report: {
+      elapsedSec,
+      capped,
+      elementsGained,
+      newDiscoveries,
+      discoveryBonusEarned,
+      autoSoldCash,
+      autoSoldCount,
+      totalItems,
+    },
+  };
+}
+
+export function saveGameState(state: GameState): void {
+  try {
+    localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function resolveSiteId(rawSiteId: unknown): SiteId | null {
+  if (typeof rawSiteId !== 'string') return null;
+  if (rawSiteId in SITE_BY_ID) return rawSiteId as SiteId;
+  if (rawSiteId in LEGACY_SITE_MAP) return LEGACY_SITE_MAP[rawSiteId];
+  return null;
+}
+
+export function parseAndValidateSave(raw: string): GameState | null {
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (typeof parsed.cash !== 'number' || !parsed.upgrades) return null;
+
+    const fresh = createInitialState(Date.now());
+    let validRigs: OwnedRig[] = [];
+
+    if (Array.isArray(parsed.rigs)) {
+      const seenPerSite: Record<string, number> = {};
+      for (const item of parsed.rigs) {
+        if (!item || typeof item !== 'object') continue;
+        const r = item as Partial<OwnedRig>;
+        const resolved = resolveSiteId(r.siteId);
+        if (!resolved) continue;
+        const def = SITE_BY_ID[resolved];
+        const count = (seenPerSite[resolved] ?? 0) + 1;
+        if (count > def.maxRigs) continue;
+        seenPerSite[resolved] = count;
+
+        const level = Math.max(1, Math.min(def.maxLevel, Math.floor(Number(r.level) || 1)));
+        const compatible = getCompatibleElements(resolved);
+        const targetSymbol =
+          typeof r.targetSymbol === 'string' &&
+          compatible.some((e) => e.symbol === r.targetSymbol)
+            ? r.targetSymbol
+            : compatible[0]?.symbol ?? def.defaultTarget;
+
+        validRigs.push({
+          id: typeof r.id === 'string' ? r.id : `rig_${resolved}_${count}`,
+          siteId: resolved,
+          rigNumber: typeof r.rigNumber === 'number' && r.rigNumber >= 1 ? r.rigNumber : count,
+          level,
+          targetSymbol,
+          progressSec: Math.max(0, Number(r.progressSec) || 0),
+          autoSell: Boolean(r.autoSell),
+          lastYield: null,
+        });
+      }
+    } else if (parsed.sites && typeof parsed.sites === 'object') {
+      // Migration from legacy v1 saves
+      const oldSites = parsed.sites as Record<
+        string,
+        { unlocked?: boolean; level?: number; progressSec?: number }
+      >;
+      for (const [oldId, old] of Object.entries(oldSites)) {
+        const resolved = resolveSiteId(oldId);
+        if (!resolved || !old?.unlocked) continue;
+        const def = SITE_BY_ID[resolved];
+        const level = Math.max(1, Math.min(def.maxLevel, Math.floor(Number(old.level) || 1)));
+        validRigs.push({
+          id: `rig_${resolved}_1`,
+          siteId: resolved,
+          rigNumber: 1,
+          level,
+          targetSymbol: def.defaultTarget,
+          progressSec: Math.max(0, Number(old.progressSec) || 0),
+          autoSell: false,
+          lastYield: null,
+        });
+      }
+    }
+
+    if (validRigs.length === 0) {
+      validRigs = fresh.rigs;
+    }
+
+    const incomingUpgrades = parsed.upgrades as Partial<Record<UpgradeId, number>>;
+    const mergedUpgrades: Record<UpgradeId, number> = { ...fresh.upgrades };
+    for (const key of Object.keys(mergedUpgrades) as UpgradeId[]) {
+      const val = incomingUpgrades[key];
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        mergedUpgrades[key] = Math.max(0, Math.min(UPGRADE_BY_ID[key].maxLevel, Math.floor(val)));
+      }
+    }
+
+    const validDiscovered = Array.isArray(parsed.discovered)
+      ? parsed.discovered.filter((sym): sym is string => typeof sym === 'string' && Boolean(ELEMENT_BY_SYMBOL[sym]))
+      : [];
+
+    const validInventory: Record<string, number> = {};
+    if (parsed.inventory && typeof parsed.inventory === 'object') {
+      for (const [sym, cnt] of Object.entries(parsed.inventory as Record<string, unknown>)) {
+        if (ELEMENT_BY_SYMBOL[sym] && typeof cnt === 'number' && cnt > 0) {
+          validInventory[sym] = Math.floor(cnt);
+        }
+      }
+    }
+
+    const mergedMarket = {
+      ...fresh.market,
+      ...((parsed.market as Record<string, MarketEntry>) ?? {}),
+    };
+
+    return {
+      ...fresh,
+      version: SAVE_VERSION,
+      cash: Math.max(0, Math.floor(parsed.cash)),
+      inventory: validInventory,
+      discovered: Array.from(new Set(validDiscovered)),
+      rigs: validRigs,
+      upgrades: mergedUpgrades,
+      market: mergedMarket,
+      marketNextTickAt:
+        typeof parsed.marketNextTickAt === 'number'
+          ? parsed.marketNextTickAt
+          : Date.now() + MARKET_TICK_MS,
+      contracts:
+        Array.isArray(parsed.contracts) && parsed.contracts.length > 0
+          ? (parsed.contracts as MunicipalContract[]).slice(0, 3)
+          : fresh.contracts,
+      acceleratorHeat: Math.min(100, Math.max(0, Number(parsed.acceleratorHeat) || 0)),
+      acceleratorOverheated: Boolean(parsed.acceleratorOverheated),
+      soundEnabled:
+        typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : true,
+      scanlinesEnabled: Boolean(parsed.scanlinesEnabled),
+      stats: {
+        ...fresh.stats,
+        ...((parsed.stats as Partial<GameState['stats']>) ?? {}),
+      },
+      lastTickAt:
+        typeof parsed.lastTickAt === 'number' ? parsed.lastTickAt : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function loadGameState(): { state: GameState; offlineReport: OfflineReport | null } {
+  try {
+    const raw = localStorage.getItem(SAVE_STORAGE_KEY);
+    if (!raw) {
+      return { state: createInitialState(Date.now()), offlineReport: null };
+    }
+    const validated = parseAndValidateSave(raw);
+    if (!validated) {
+      return { state: createInitialState(Date.now()), offlineReport: null };
+    }
+    const { nextState, report } = calculateOfflineProgress(validated, Date.now());
+    return { state: nextState, offlineReport: report };
+  } catch {
+    return { state: createInitialState(Date.now()), offlineReport: null };
+  }
+}

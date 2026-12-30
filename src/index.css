@@ -1,0 +1,340 @@
+@import "tailwindcss";
+
+:root {
+  --bg-slate: #1e2d3d;
+  --bg-slate-dot: #26384c;
+  --crimson-mid: #b8333d;
+  --crimson-dark: #7d1d25;
+  --cobalt-mid: #2968b8;
+  --cream-panel: #f8f7ee;
+  --cream-dim: #e7e5d6;
+  --ink-dark: #182028;
+  --ink-muted: #506070;
+  --gauge-green: #38c958;
+  --gauge-yellow: #f2b830;
+  --gauge-red: #e34036;
+  --console-screen: #182330;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-slate);
+  background-image: radial-gradient(var(--bg-slate-dot) 1.5px, transparent 1.5px);
+  background-size: 12px 12px;
+  color: var(--ink-dark);
+  font-family: 'VT323', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 19px;
+  overscroll-behavior-y: none;
+}
+
+.font-pixel {
+  font-family: 'Press Start 2P', ui-monospace, monospace;
+}
+
+.font-retro {
+  font-family: 'VT323', ui-monospace, monospace;
+}
+
+/* Crisp 32-bit Retro Handheld Double-Bordered Window */
+.retro-box {
+  background-color: var(--cream-panel);
+  color: var(--ink-dark);
+  border: 3px solid var(--ink-dark);
+  box-shadow:
+    inset 0 0 0 2px #ffffff,
+    inset 0 0 0 4px #6b7d90,
+    0 4px 0 0 #0d151e;
+}
+
+.retro-box-tint {
+  background-color: #eef1e4;
+  color: var(--ink-dark);
+  border: 3px solid var(--ink-dark);
+  box-shadow:
+    inset 0 0 0 2px #ffffff,
+    inset 0 0 0 4px #788b9e,
+    0 4px 0 0 #0d151e;
+}
+
+/* Recessed Dark Instrument Display */
+.retro-screen {
+  background-color: var(--console-screen);
+  color: #f4f6f0;
+  border: 3px solid var(--ink-dark);
+  box-shadow:
+    inset 0 3px 0 0 rgba(0, 0, 0, 0.55),
+    inset 0 0 0 2px #364b63;
+}
+
+.retro-inset {
+  background-color: var(--cream-dim);
+  color: var(--ink-dark);
+  border: 2px solid #586a7c;
+  box-shadow: inset 0 2px 0 0 rgba(24, 32, 40, 0.14);
+}
+
+/* Top Municipal Control Bar with Mobile Safe-Area Inset Support */
+.console-header {
+  background: linear-gradient(180deg, #2f4359 0%, #233345 65%, #192533 100%);
+  border-bottom: 4px solid var(--ink-dark);
+  box-shadow: inset 0 2px 0 rgba(168, 200, 232, 0.25), 0 4px 0 #0e1620;
+  padding-top: calc(env(safe-area-inset-top, 0px) + 6px);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+/* Physical Mobile Folder-Tab Bottom Navigation */
+.folder-dock {
+  background: linear-gradient(180deg, #1b2938 0%, #131e29 100%);
+  border-top: 3px solid var(--ink-dark);
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 6px);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.4);
+}
+
+.folder-tab {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border-top: 3px solid var(--ink-dark);
+  border-left: 2.5px solid var(--ink-dark);
+  border-right: 2.5px solid var(--ink-dark);
+  border-bottom: 2px solid var(--ink-dark);
+  border-top-left-radius: 8px;
+  border-top-right-radius: 8px;
+  transition: transform 90ms steps(2), background-color 90ms ease;
+  cursor: pointer;
+  user-select: none;
+}
+
+.folder-tab-inactive {
+  background: linear-gradient(180deg, #2d4157 0%, #223244 100%);
+  color: #c5d5e6;
+  margin-top: 4px;
+  padding: 6px 2px 5px;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.12);
+}
+
+.folder-tab-active {
+  background: linear-gradient(180deg, #ffffff 0%, #f8f7ee 55%, #e7e5d6 100%);
+  color: #182028;
+  margin-top: -10px;
+  padding: 9px 2px 7px;
+  border-top: 4px solid #ffe066;
+  box-shadow:
+    inset 0 2px 0 #ffffff,
+    0 -3px 0 0 var(--ink-dark),
+    0 3px 0 0 #0d151e;
+  z-index: 2;
+}
+
+/* 32-bit Tactile Pixel Buttons */
+.retro-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  font-family: 'Press Start 2P', ui-monospace, monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  border: 2.5px solid var(--ink-dark);
+  transition: transform 55ms steps(2), box-shadow 55ms steps(2), filter 75ms ease;
+  cursor: pointer;
+  user-select: none;
+  text-align: center;
+  line-height: 1.35;
+}
+
+.retro-btn:active:not(:disabled) {
+  transform: translateY(3px);
+}
+
+.retro-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+  filter: grayscale(0.45);
+}
+
+.retro-btn-green {
+  background: linear-gradient(180deg, #62e37d 0%, #34b852 65%, #24913d 100%);
+  color: #0b2412;
+  box-shadow: inset 0 2px 0 #a8f7b8, 0 4px 0 0 #182028;
+}
+.retro-btn-green:active:not(:disabled) {
+  box-shadow: inset 0 2px 0 #a8f7b8, 0 1px 0 0 #182028;
+}
+
+.retro-btn-blue {
+  background: linear-gradient(180deg, #5da4f0 0%, #2f76c7 65%, #215799 100%);
+  color: #ffffff;
+  text-shadow: 1px 1px 0 #122d52;
+  box-shadow: inset 0 2px 0 #a8d4ff, 0 4px 0 0 #182028;
+}
+.retro-btn-blue:active:not(:disabled) {
+  box-shadow: inset 0 2px 0 #a8d4ff, 0 1px 0 0 #182028;
+}
+
+.retro-btn-red {
+  background: linear-gradient(180deg, #f2616c 0%, #cc2936 65%, #9c1a25 100%);
+  color: #ffffff;
+  text-shadow: 1px 1px 0 #4d0a10;
+  box-shadow: inset 0 2px 0 #ffa6ad, 0 4px 0 0 #182028;
+}
+.retro-btn-red:active:not(:disabled) {
+  box-shadow: inset 0 2px 0 #ffa6ad, 0 1px 0 0 #182028;
+}
+
+.retro-btn-gold {
+  background: linear-gradient(180deg, #ffe066 0%, #e5ac24 65%, #bd8612 100%);
+  color: #211604;
+  box-shadow: inset 0 2px 0 #fff5b8, 0 4px 0 0 #182028;
+}
+.retro-btn-gold:active:not(:disabled) {
+  box-shadow: inset 0 2px 0 #fff5b8, 0 1px 0 0 #182028;
+}
+
+.retro-btn-cream {
+  background: linear-gradient(180deg, #ffffff 0%, #e6e4d5 100%);
+  color: var(--ink-dark);
+  box-shadow: inset 0 2px 0 #ffffff, 0 4px 0 0 #182028;
+}
+.retro-btn-cream:active:not(:disabled) {
+  box-shadow: inset 0 2px 0 #ffffff, 0 1px 0 0 #182028;
+}
+
+/* 32-bit Beveled Progress Gauge */
+@keyframes gaugeShimmer {
+  0% { background-position: 0 0; }
+  100% { background-position: 24px 0; }
+}
+
+.gauge-track {
+  position: relative;
+  height: 16px;
+  background: #384452;
+  border: 2.5px solid var(--ink-dark);
+  box-shadow: inset 0 2px 0 rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+
+.gauge-fill-green {
+  height: 100%;
+  background-color: var(--gauge-green);
+  background-image: linear-gradient(
+    180deg,
+    #8ef7a3 0%,
+    #38c958 45%,
+    #25993f 100%
+  );
+  transition: width 180ms linear;
+}
+
+.gauge-fill-yellow {
+  height: 100%;
+  background-color: var(--gauge-yellow);
+  background-image: linear-gradient(
+    180deg,
+    #ffea85 0%,
+    #f2b830 45%,
+    #c28a12 100%
+  );
+  transition: width 180ms linear;
+}
+
+.gauge-fill-red {
+  height: 100%;
+  background-color: var(--gauge-red);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 220, 180, 0.28) 0px,
+    rgba(255, 220, 180, 0.28) 6px,
+    transparent 6px,
+    transparent 12px
+  );
+  background-size: 24px 24px;
+  animation: gaugeShimmer 0.6s linear infinite;
+  transition: width 220ms ease;
+}
+
+/* Ticker Tape Marquee */
+@keyframes tickerScroll {
+  0% { transform: translateX(0%); }
+  100% { transform: translateX(-50%); }
+}
+
+.ticker-track {
+  display: flex;
+  width: max-content;
+  animation: tickerScroll 26s linear infinite;
+}
+
+.ticker-track:hover {
+  animation-play-state: paused;
+}
+
+/* Gentle 32-bit Idle Sprite Animation */
+@keyframes spriteBob {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-2px); }
+}
+
+.sprite-bob {
+  animation: spriteBob 1.3s steps(2) infinite;
+}
+
+/* Optional Retro LCD Dot-Matrix Scanlines Overlay */
+.scanlines-overlay {
+  pointer-events: none;
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background:
+    repeating-linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 0) 0px,
+      rgba(0, 0, 0, 0) 2px,
+      rgba(16, 24, 32, 0.14) 3px,
+      rgba(16, 24, 32, 0.14) 4px
+    ),
+    repeating-linear-gradient(
+      to right,
+      rgba(0, 0, 0, 0) 0px,
+      rgba(0, 0, 0, 0) 3px,
+      rgba(16, 24, 32, 0.05) 4px
+    );
+}
+
+@keyframes popIn {
+  0% { transform: translateY(-10px) scale(0.94); opacity: 0; }
+  100% { transform: translateY(0) scale(1); opacity: 1; }
+}
+
+.animate-pop {
+  animation: popIn 180ms steps(4) forwards;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #182028;
+}
+::-webkit-scrollbar-thumb {
+  background: #6b7d90;
+  border: 1px solid #182028;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #e5ac24;
+}
