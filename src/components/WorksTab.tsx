@@ -15,8 +15,10 @@ import {
   getMaxPowerMW,
   getObtainableElements,
   getPowerEfficiency,
+  getRigActiveModules,
   getRigCycleSecForElement,
   getRigHeatGenForLevel,
+  getRigPowerMW,
   getRigsBySite,
   getUsedPowerMW,
   isAcceleratorSite,
@@ -38,9 +40,21 @@ import {
   SitePixelIcon,
   UpgradePixelIcon,
 } from './PixelIcons';
-import { ProductionLedger } from './ProductionLedger';
+import {
+  ProductionLedger,
+  type RigSortDir,
+  type RigSortKey,
+} from './ProductionLedger';
 
 const EXPANDED_ELEMENTS_STORAGE_KEY = 'mendeleev_expanded_elements_v1';
+const RIG_SORT_STORAGE_KEY = 'mendeleev_rig_sort_v1';
+
+const DEFAULT_SORT_DIR_BY_KEY: Record<RigSortKey, RigSortDir> = {
+  atomic: 'asc',
+  alpha: 'asc',
+  speed: 'desc',
+  mw: 'desc',
+};
 
 interface WorksTabProps {
   mode: 'rigs' | 'shop';
@@ -107,6 +121,55 @@ export function WorksTab({
       return {};
     }
   });
+  const [rigSort, setRigSort] = useState<{ key: RigSortKey; dir: RigSortDir }>(() => {
+    try {
+      const raw = localStorage.getItem(RIG_SORT_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { key?: unknown; dir?: unknown };
+        const validKeys: RigSortKey[] = ['atomic', 'alpha', 'speed', 'mw'];
+        const key = validKeys.includes(parsed.key as RigSortKey)
+          ? (parsed.key as RigSortKey)
+          : 'atomic';
+        const dir: RigSortDir = parsed.dir === 'desc' ? 'desc' : 'asc';
+        return { key, dir };
+      }
+    } catch {
+      // ignore
+    }
+    return { key: 'atomic', dir: 'asc' };
+  });
+
+  const persistRigSort = (next: { key: RigSortKey; dir: RigSortDir }) => {
+    try {
+      localStorage.setItem(RIG_SORT_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const handleSelectSortKey = (key: RigSortKey) => {
+    setRigSort((prev) => {
+      const next: { key: RigSortKey; dir: RigSortDir } =
+        prev.key === key
+          ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+          : { key, dir: DEFAULT_SORT_DIR_BY_KEY[key] };
+      persistRigSort(next);
+      telemetry.logUserAction('rig_sort_change', { key: next.key, dir: next.dir }, state);
+      return next;
+    });
+  };
+
+  const handleToggleSortDir = () => {
+    setRigSort((prev) => {
+      const next: { key: RigSortKey; dir: RigSortDir } = {
+        key: prev.key,
+        dir: prev.dir === 'asc' ? 'desc' : 'asc',
+      };
+      persistRigSort(next);
+      telemetry.logUserAction('rig_sort_change', { key: next.key, dir: next.dir }, state);
+      return next;
+    });
+  };
 
   const persistExpandedElements = (next: Record<string, boolean>) => {
     try {
@@ -291,11 +354,9 @@ export function WorksTab({
       ? state.rigs
       : state.rigs.filter((r) => SITE_BY_ID[r.siteId]?.sector === fleetSectorFilter);
 
-  const siteOrderMap = new Map<SiteId, number>(SITES.map((s, idx) => [s.id, idx]));
-
   const elementGroupsMap = new Map<
     string,
-    { el: ElementDef; site: SiteDef; rigs: OwnedRig[] }
+    { el: ElementDef; site: SiteDef; rigs: OwnedRig[]; totalRate: number; totalMW: number }
   >();
   for (const rig of visibleFleetRigs) {
     const el = ELEMENT_BY_SYMBOL[rig.targetSymbol];
@@ -303,22 +364,76 @@ export function WorksTab({
     if (!el || !site) continue;
     let grp = elementGroupsMap.get(el.symbol);
     if (!grp) {
-      grp = { el, site, rigs: [] };
+      grp = { el, site, rigs: [], totalRate: 0, totalMW: 0 };
       elementGroupsMap.set(el.symbol, grp);
     }
     grp.rigs.push(rig);
+    grp.totalRate += getElementMiningRatePerMin(
+      state,
+      rig.siteId,
+      rig.level,
+      rig.targetSymbol,
+      getRigActiveModules(rig)
+    );
+    grp.totalMW += getRigPowerMW(state, rig);
   }
 
+  const dirMult = rigSort.dir === 'asc' ? 1 : -1;
+
   const elementGroups = Array.from(elementGroupsMap.values())
-    .map((g) => ({
-      ...g,
-      rigs: [...g.rigs].sort((a, b) => a.rigNumber - b.rigNumber),
-    }))
+    .map((g) => {
+      const sortedRigs = [...g.rigs].sort((a, b) => {
+        if (rigSort.key === 'speed') {
+          const rateA = getElementMiningRatePerMin(
+            state,
+            a.siteId,
+            a.level,
+            a.targetSymbol,
+            getRigActiveModules(a)
+          );
+          const rateB = getElementMiningRatePerMin(
+            state,
+            b.siteId,
+            b.level,
+            b.targetSymbol,
+            getRigActiveModules(b)
+          );
+          if (Math.abs(rateA - rateB) > 1e-6) return (rateA - rateB) * dirMult;
+        } else if (rigSort.key === 'mw') {
+          const mwA = getRigPowerMW(state, a);
+          const mwB = getRigPowerMW(state, b);
+          if (mwA !== mwB) return (mwA - mwB) * dirMult;
+        }
+        return a.rigNumber - b.rigNumber;
+      });
+      return {
+        el: g.el,
+        site: g.site,
+        rigs: sortedRigs,
+        totalRate: g.totalRate,
+        totalMW: g.totalMW,
+      };
+    })
     .sort((a, b) => {
-      const siteDiff = (siteOrderMap.get(a.site.id) ?? 999) - (siteOrderMap.get(b.site.id) ?? 999);
-      if (siteDiff !== 0) return siteDiff;
+      let cmp = 0;
+      switch (rigSort.key) {
+        case 'atomic':
+          cmp = a.el.z - b.el.z;
+          break;
+        case 'alpha':
+          cmp = a.el.name.localeCompare(b.el.name);
+          break;
+        case 'speed':
+          cmp = a.totalRate - b.totalRate;
+          break;
+        case 'mw':
+          cmp = a.totalMW - b.totalMW;
+          break;
+      }
+      if (Math.abs(cmp) > 1e-6) return cmp * dirMult;
       return a.el.z - b.el.z;
-    });
+    })
+    .map(({ el, site, rigs }) => ({ el, site, rigs }));
 
   const setAllVisibleElementsExpanded = (expanded: boolean) => {
     setExpandedElements((prev) => {
@@ -470,6 +585,10 @@ export function WorksTab({
             visibleRigCount={visibleFleetRigs.length}
             fleetSectorFilter={fleetSectorFilter}
             onSelectSectorFilter={setFleetSectorFilter}
+            sortKey={rigSort.key}
+            sortDir={rigSort.dir}
+            onSelectSortKey={handleSelectSortKey}
+            onToggleSortDir={handleToggleSortDir}
             expandedElements={expandedElements}
             onToggleElementExpanded={toggleElementExpanded}
             onSetAllExpanded={setAllVisibleElementsExpanded}
