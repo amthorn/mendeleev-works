@@ -1,0 +1,1089 @@
+import { CATEGORY_META } from '../data/elements';
+import { COMPOUNDS, COMPOUND_BY_ID } from '../data/foundryConfig';
+import { SECTORS, SITE_BY_ID } from '../data/gameConfig';
+import {
+  canAffordCost,
+  getCompatibleElements,
+  getEffectiveRigLevelUpCost,
+  getElementMarketPrice,
+  getElementMiningRatePerMin,
+  getRigActiveModules,
+  getRigAutoSellThreshold,
+  getRigBoostCost,
+  getRigCycleSec,
+  getRigCycleSecForElement,
+  getRigHeatGenForLevel,
+  getRigHeatGenPerSec,
+  getRigLevelPowerFactor,
+  getRigModuleSlotCount,
+  getRigModules,
+  getRigModulesAutoSellMultiplier,
+  getRigPowerMW,
+  getRigPowerMWForLevel,
+  isAcceleratorSite,
+} from '../engine/gameEngine';
+import type {
+  CompoundId,
+  ElementDef,
+  GameState,
+  OwnedRig,
+  SectorId,
+  SiteDef,
+  SiteId,
+} from '../types/game';
+import { formatCash, formatCount } from '../utils/format';
+import { CostPills } from './CostPills';
+import { ElementArt64 } from './ElementArt64';
+import {
+  BoltIcon,
+  CompoundPixelIcon,
+  ElementVialIcon,
+  SitePixelIcon,
+} from './PixelIcons';
+
+const AUTO_SELL_PRESETS = [0, 10, 25, 50, 100, 200, 300];
+
+export interface ElementLedgerGroup {
+  el: ElementDef;
+  site: SiteDef;
+  rigs: OwnedRig[];
+}
+
+interface ProductionLedgerProps {
+  state: GameState;
+  elementGroups: ElementLedgerGroup[];
+  visibleRigCount: number;
+  fleetSectorFilter: 'all' | SectorId;
+  onSelectSectorFilter: (filter: 'all' | SectorId) => void;
+  expandedElements: Record<string, boolean>;
+  onToggleElementExpanded: (symbol: string) => void;
+  onSetAllExpanded: (expanded: boolean) => void;
+  openConfigRigs: Record<string, boolean>;
+  openUpgradeRigs: Record<string, boolean>;
+  selectedModuleSlot: Record<string, number>;
+  onToggleRigConfig: (rigId: string) => void;
+  onToggleRigUpgrade: (rigId: string) => void;
+  onSelectModuleSlot: (rigId: string, slotIdx: number) => void;
+  rigFocus: { rigId: string; siteId: SiteId; nonce: number } | null;
+  isBrownout: boolean;
+  onBoostRig: (rigId: string) => void;
+  onRetargetRig: (rigId: string, symbol: string) => void;
+  onToggleRigAutoSell: (rigId: string) => void;
+  onSetRigAutoSellThreshold: (rigId: string, threshold: number) => void;
+  onEquipRigModule: (rigId: string, slotIndex: number, moduleId: CompoundId | null) => void;
+  onLevelUpRig: (rigId: string) => void;
+  onInspectElement: (symbol: string) => void;
+  onInspectRequirement: (symbol: string) => void;
+  onGoToFoundry: () => void;
+}
+
+function formatRate(perMin: number): string {
+  if (perMin >= 100) return `${Math.round(perMin)}/m`;
+  if (perMin >= 10) return `${perMin.toFixed(1)}/m`;
+  return `${perMin.toFixed(2)}/m`;
+}
+
+function GreenCheckTick({
+  className = 'w-4 h-4 shrink-0',
+  title = 'All upgrades complete',
+}: {
+  className?: string;
+  title?: string;
+}) {
+  return (
+    <span className="inline-flex items-center shrink-0" title={title}>
+      <svg
+        viewBox="0 0 12 12"
+        shapeRendering="crispEdges"
+        className={className}
+        aria-label={title}
+      >
+        <rect x="0" y="0" width="12" height="12" fill="#0c4a1c" />
+        <rect x="1" y="1" width="10" height="10" fill="#2fd657" />
+        <rect x="2" y="6" width="2" height="2" fill="#ffffff" />
+        <rect x="4" y="8" width="2" height="2" fill="#ffffff" />
+        <rect x="6" y="6" width="2" height="2" fill="#ffffff" />
+        <rect x="8" y="4" width="2" height="2" fill="#ffffff" />
+        <rect x="9" y="2" width="1" height="2" fill="#ffffff" />
+      </svg>
+    </span>
+  );
+}
+
+export function ProductionLedger({
+  state,
+  elementGroups,
+  visibleRigCount,
+  fleetSectorFilter,
+  onSelectSectorFilter,
+  expandedElements,
+  onToggleElementExpanded,
+  onSetAllExpanded,
+  openConfigRigs,
+  openUpgradeRigs,
+  selectedModuleSlot,
+  onToggleRigConfig,
+  onToggleRigUpgrade,
+  onSelectModuleSlot,
+  rigFocus,
+  isBrownout,
+  onBoostRig,
+  onRetargetRig,
+  onToggleRigAutoSell,
+  onSetRigAutoSellThreshold,
+  onEquipRigModule,
+  onLevelUpRig,
+  onInspectElement,
+  onInspectRequirement,
+  onGoToFoundry,
+}: ProductionLedgerProps) {
+  const anyElementExpanded = elementGroups.some((g) => Boolean(expandedElements[g.el.symbol]));
+  const anyElementCollapsed = elementGroups.some((g) => !expandedElements[g.el.symbol]);
+
+  return (
+    <>
+      {/* Production Ledger Header & Sector Filters */}
+      {elementGroups.length > 0 && (
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div>
+              <div className="font-pixel text-[9px] text-[#ffe066] drop-shadow-[1px_1px_0_#0d151e]">
+                PRODUCTION LEDGER
+              </div>
+              <div className="font-pixel text-[7px] text-[#b9cde0] drop-shadow-[1px_1px_0_#0d151e] mt-0.5">
+                {elementGroups.length} ELEMENT{elementGroups.length === 1 ? '' : 'S'} •{' '}
+                {visibleRigCount} RIG{visibleRigCount === 1 ? '' : 'S'}
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {anyElementExpanded && (
+                <button
+                  type="button"
+                  onClick={() => onSetAllExpanded(false)}
+                  className="retro-btn retro-btn-cream px-2 py-1 text-[7px]"
+                >
+                  COLLAPSE ALL ▲
+                </button>
+              )}
+              {anyElementCollapsed && (
+                <button
+                  type="button"
+                  onClick={() => onSetAllExpanded(true)}
+                  className="retro-btn retro-btn-gold px-2 py-1 text-[7px]"
+                >
+                  EXPAND ALL ▾
+                </button>
+              )}
+            </div>
+          </div>
+
+          {state.rigs.length >= 5 && (
+            <div className="flex flex-wrap gap-1">
+              <button
+                type="button"
+                onClick={() => onSelectSectorFilter('all')}
+                className={`px-2 py-1 border-2 border-[#182028] font-pixel text-[7px] cursor-pointer ${
+                  fleetSectorFilter === 'all'
+                    ? 'bg-[#2968b8] text-white'
+                    : 'bg-[#f8f7ee] text-[#182028]'
+                }`}
+              >
+                ALL ({new Set(state.rigs.map((r) => r.targetSymbol)).size})
+              </button>
+              {SECTORS.map((sec) => {
+                const secEls = new Set(
+                  state.rigs
+                    .filter((r) => SITE_BY_ID[r.siteId]?.sector === sec.id)
+                    .map((r) => r.targetSymbol)
+                );
+                if (secEls.size === 0) return null;
+                return (
+                  <button
+                    key={sec.id}
+                    type="button"
+                    onClick={() => onSelectSectorFilter(sec.id)}
+                    className={`px-2 py-1 border-2 border-[#182028] font-pixel text-[7px] cursor-pointer ${
+                      fleetSectorFilter === sec.id
+                        ? 'bg-[#2968b8] text-white'
+                        : 'bg-[#f8f7ee] text-[#182028]'
+                    }`}
+                  >
+                    {sec.shortLabel} ({secEls.size})
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Element-First Production Ledger Cards */}
+      {elementGroups.map(({ el, site, rigs }) => {
+        const isExpanded = Boolean(expandedElements[el.symbol]);
+        const isAccel = isAcceleratorSite(site.id);
+        const isOverheated = isAccel && state.acceleratorOverheated;
+        const meta = CATEGORY_META[el.category];
+        const isDiscovered = state.discovered.includes(el.symbol);
+        const ownedStock = state.inventory[el.symbol] ?? 0;
+        const compatible = getCompatibleElements(site.id);
+        const undiscoveredCompatible = compatible.filter(
+          (c) => !state.discovered.includes(c.symbol)
+        ).length;
+
+        let totalPowerMW = 0;
+        let totalRatePerMin = 0;
+        let activeAutoSellCount = 0;
+        let stockingCount = 0;
+        const activeThresholds: number[] = [];
+        const stockTargets: number[] = [];
+        let anyAffordableUpgrade = false;
+        let allRigsMaxed = true;
+        let leadRig = rigs[0];
+        let leadPct = -1;
+
+        for (const rig of rigs) {
+          const rigMods = getRigActiveModules(rig);
+          const pMW = getRigPowerMW(state, rig);
+          const rRate = getElementMiningRatePerMin(
+            state,
+            rig.siteId,
+            rig.level,
+            rig.targetSymbol,
+            rigMods
+          );
+          const cycleSec = getRigCycleSec(state, rig);
+          const pct = Math.min(100, Math.max(0, (rig.progressSec / cycleSec) * 100));
+          if (pct > leadPct) {
+            leadPct = pct;
+            leadRig = rig;
+          }
+          totalPowerMW += pMW;
+          totalRatePerMin += rRate;
+
+          if (rig.level < site.maxLevel) {
+            allRigsMaxed = false;
+            const upgCost = getEffectiveRigLevelUpCost(state, rig.siteId, rig.level + 1);
+            if (canAffordCost(state, upgCost)) {
+              anyAffordableUpgrade = true;
+            }
+          }
+
+          if (rig.autoSell) {
+            const thresh = getRigAutoSellThreshold(rig);
+            if (thresh > 0 && ownedStock < thresh) {
+              stockingCount += 1;
+              stockTargets.push(thresh);
+            } else {
+              activeAutoSellCount += 1;
+              activeThresholds.push(thresh);
+            }
+          }
+        }
+
+        const leadBoostCost = getRigBoostCost(state, leadRig);
+        const canBoostLead = isOverheated || state.cash >= leadBoostCost;
+
+        let statusLabel = 'STORING';
+        let statusClass = 'bg-[#dfe6ee] border-[#586a7c] text-[#2b3b4c]';
+        if (isOverheated) {
+          statusLabel = 'OVERHEAT!';
+          statusClass = 'bg-[#ffe0e3] border-[#cc2936] text-[#9c1a25]';
+        } else if (activeAutoSellCount > 0 && stockingCount > 0) {
+          statusLabel = 'AUTO + STOCK';
+          statusClass = 'bg-[#fff2c2] border-[#99610b] text-[#6b4200]';
+        } else if (activeAutoSellCount > 0) {
+          const minT = activeThresholds.length > 0 ? Math.min(...activeThresholds) : 0;
+          statusLabel = minT > 0 ? `AUTO >${formatCount(minT)}` : 'AUTO $';
+          statusClass = 'bg-[#1c8a3b] border-[#0c4a1c] text-white';
+        } else if (stockingCount > 0) {
+          const target = Math.max(...stockTargets);
+          statusLabel = `STOCK ${formatCount(ownedStock)}/${formatCount(target)}`;
+          statusClass = 'bg-[#c98718] border-[#6b4400] text-white';
+        }
+
+        return (
+          <div key={el.symbol} className="retro-box p-2.5">
+            {/* Minimal Element-First Row */}
+            <div
+              onClick={() => onToggleElementExpanded(el.symbol)}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onToggleElementExpanded(el.symbol);
+                }
+              }}
+              className="flex items-stretch gap-2.5 cursor-pointer"
+            >
+              {/* Left: Tappable Element Pixel Art Tile + Live Stockpile */}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onInspectElement(el.symbol);
+                }}
+                title={`Inspect ${el.name} (${el.symbol}) — Stock: ${ownedStock}`}
+                style={{
+                  backgroundColor: meta.bg,
+                  borderColor: meta.border,
+                }}
+                className="relative w-14 h-14 sm:w-16 sm:h-16 border-3 shrink-0 shadow-[2px_2px_0_#182028] overflow-hidden cursor-pointer active:translate-y-0.5"
+              >
+                <ElementArt64
+                  symbol={el.symbol}
+                  discovered={isDiscovered}
+                  className="w-full h-full"
+                />
+                <span className="absolute top-0 left-0 px-1 py-0.5 bg-[#182028]/85 font-pixel text-[7px] leading-none text-white">
+                  {el.symbol}
+                </span>
+                <span className="absolute bottom-0 right-0 px-1 py-0.5 bg-[#182028]/90 font-mono text-[11px] font-bold leading-none text-[#ffe066]">
+                  {formatCount(ownedStock)}
+                </span>
+              </button>
+
+              {/* Center: Name, Combined Rate, Slim Progress Pipe, Status Pill & Quiet Fleet Summary */}
+              <div className="min-w-0 flex-1 flex flex-col justify-between gap-1">
+                <div className="flex items-baseline justify-between gap-1.5">
+                  <div className="flex items-center gap-1 min-w-0">
+                    <h3 className="font-pixel text-[9px] sm:text-[10px] text-[#182028] truncate">
+                      {el.name.toUpperCase()}
+                    </h3>
+                    {allRigsMaxed && (
+                      <GreenCheckTick
+                        className="w-3.5 h-3.5 shrink-0"
+                        title={`All rigs mining ${el.name} are maxed (Lv.${site.maxLevel})`}
+                      />
+                    )}
+                    {!isDiscovered && (
+                      <span className="px-1 py-0.5 bg-[#cc2936] text-white font-pixel text-[6px] shrink-0">
+                        NEW
+                      </span>
+                    )}
+                  </div>
+                  <span className="font-bold text-base sm:text-lg text-[#2968b8] leading-none shrink-0">
+                    {formatRate(totalRatePerMin)}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <div className="gauge-track flex-1 !h-3">
+                    <div
+                      className={
+                        isOverheated
+                          ? 'gauge-fill-red'
+                          : isBrownout
+                          ? 'gauge-fill-yellow'
+                          : 'gauge-fill-green'
+                      }
+                      style={{
+                        width: `${Math.round(isOverheated ? state.acceleratorHeat : leadPct)}%`,
+                      }}
+                    />
+                  </div>
+                  <span
+                    className={`px-1.5 py-0.5 border font-pixel text-[6px] leading-none shrink-0 ${statusClass}`}
+                  >
+                    {statusLabel}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-[#506070] leading-tight">
+                  <span className="truncate">
+                    {rigs.length}× {site.shortName}
+                  </span>
+                  <span className="inline-flex items-center gap-0.5 shrink-0">
+                    • <BoltIcon className="w-3.5 h-3.5 shrink-0" />
+                    {totalPowerMW} MW
+                  </span>
+                  {anyAffordableUpgrade && (
+                    <span className="px-1 py-0.5 bg-[#fff3cd] border border-[#99610b] font-pixel text-[6px] text-[#7a4b00] leading-none shrink-0">
+                      ▲ UPGRADE
+                    </span>
+                  )}
+                  {undiscoveredCompatible > 0 && (
+                    <span
+                      title={`${undiscoveredCompatible} undiscovered element(s) available on ${site.shortName}`}
+                      className="font-pixel text-[6px] text-[#cc2936] shrink-0"
+                    >
+                      ★ {undiscoveredCompatible} NEW
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Right: Compact Boost + Expand Chevron */}
+              <div className="shrink-0 flex flex-col items-end justify-between gap-1.5">
+                <button
+                  type="button"
+                  disabled={!canBoostLead}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onBoostRig(leadRig.id);
+                  }}
+                  title={
+                    isOverheated
+                      ? 'Vent Cyclotron Core Heat (Free)'
+                      : `Boost ${site.shortName} #${leadRig.rigNumber} (${formatCash(leadBoostCost)})`
+                  }
+                  className={`retro-btn px-2 py-1 text-[7px] leading-tight flex-col !gap-0 ${
+                    isOverheated
+                      ? 'retro-btn-red'
+                      : canBoostLead
+                      ? 'retro-btn-gold'
+                      : 'retro-btn-cream'
+                  }`}
+                >
+                  <span>{isOverheated ? 'VENT' : 'BOOST'}</span>
+                  {!isOverheated && (
+                    <span className="font-mono text-[10px] font-bold opacity-90">
+                      {formatCash(leadBoostCost)}
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  aria-expanded={isExpanded}
+                  aria-label={isExpanded ? `Collapse ${el.name} rigs` : `Expand ${el.name} rigs`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleElementExpanded(el.symbol);
+                  }}
+                  className="px-2 py-0.5 border border-[#586a7c] bg-[#e7e5d6] text-[#182028] font-pixel text-[7px] leading-none cursor-pointer"
+                >
+                  {isExpanded ? '▲' : '▾'}
+                </button>
+              </div>
+            </div>
+
+            {/* Expanded Dark Recessed Rig Roster */}
+            {isExpanded && (
+              <div className="mt-2.5 retro-screen p-2 space-y-2">
+                {rigs.map((rig) => {
+                  const activeModules = getRigActiveModules(rig);
+                  const rigSlots = getRigModules(rig);
+                  const slotCount = getRigModuleSlotCount(rig.level);
+                  const cycleSec = getRigCycleSec(state, rig);
+                  const ratePerMin = getElementMiningRatePerMin(
+                    state,
+                    rig.siteId,
+                    rig.level,
+                    rig.targetSymbol,
+                    activeModules
+                  );
+                  const pct = Math.min(100, Math.max(0, (rig.progressSec / cycleSec) * 100));
+                  const powerMW = getRigPowerMW(state, rig);
+                  const mwCutPct = Math.round((1 - getRigLevelPowerFactor(rig.level)) * 100);
+                  const heatGenPerSec = isAccel ? getRigHeatGenPerSec(state, rig) : 0;
+                  const unitPrice = getElementMarketPrice(state, el.symbol);
+                  const autoSellOn = Boolean(rig.autoSell);
+                  const autoSellThreshold = getRigAutoSellThreshold(rig);
+                  const isAccumulatingForTarget =
+                    autoSellOn && autoSellThreshold > 0 && ownedStock < autoSellThreshold;
+                  const isActivelyAutoSelling = autoSellOn && !isAccumulatingForTarget;
+                  const estCashPerMin =
+                    ratePerMin * unitPrice * getRigModulesAutoSellMultiplier(activeModules);
+
+                  const isMax = rig.level >= site.maxLevel;
+                  const nextLevel = rig.level + 1;
+                  const nextCost = !isMax
+                    ? getEffectiveRigLevelUpCost(state, rig.siteId, nextLevel)
+                    : null;
+                  const canLevelUp = nextCost ? canAffordCost(state, nextCost) : false;
+                  const nextPowerMW = !isMax
+                    ? getRigPowerMWForLevel(state, rig.siteId, nextLevel, activeModules)
+                    : powerMW;
+                  const nextHeatGenPerSec =
+                    !isMax && isAccel
+                      ? getRigHeatGenForLevel(state, rig.siteId, nextLevel, activeModules)
+                      : heatGenPerSec;
+                  const nextSlotCount = !isMax ? getRigModuleSlotCount(nextLevel) : slotCount;
+                  const nextUnlocksSlot = !isMax && nextSlotCount > slotCount;
+
+                  const configOpen = Boolean(openConfigRigs[rig.id]);
+                  const upgradeOpen = Boolean(openUpgradeRigs[rig.id]) && !isMax;
+                  const boostCost = getRigBoostCost(state, rig);
+                  const canBoost = isOverheated || state.cash >= boostCost;
+
+                  return (
+                    <div
+                      key={rig.id}
+                      id={`rig-card-${rig.id}`}
+                      className={`p-2 bg-[#1f2f40] border-2 scroll-mt-28 space-y-1.5 ${
+                        rigFocus?.rigId === rig.id
+                          ? 'border-[#ffe066] ring-2 ring-[#ffe066]'
+                          : 'border-[#334961]'
+                      }`}
+                    >
+                      {/* Compact Rig Mini-Bar Header */}
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="w-8 h-8 border-2 border-[#101820] bg-[#e7e5d6] shrink-0 overflow-hidden">
+                          <SitePixelIcon
+                            siteId={rig.siteId}
+                            className={`w-full h-full ${isOverheated ? '' : 'sprite-bob'}`}
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1 leading-tight">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="font-pixel text-[8px] text-[#f4f6f0]">
+                              {site.shortName} #{rig.rigNumber}
+                            </span>
+                            <span
+                              title={
+                                mwCutPct > 0
+                                  ? `Lv.${rig.level} (-${mwCutPct}% Base MW • ${slotCount} gear slots)`
+                                  : `Lv.${rig.level} (${slotCount} gear slot)`
+                              }
+                              className={`px-1 py-0.5 border font-pixel text-[6px] ${
+                                isMax
+                                  ? 'bg-[#166630] border-[#4ce07a] text-[#d6ffe2]'
+                                  : 'bg-[#2b425c] border-[#5f7e9e] text-[#dceeff]'
+                              }`}
+                            >
+                              {isMax ? `✓ LV.${rig.level} MAX` : `LV.${rig.level}`}
+                            </span>
+                            <span className="px-1 py-0.5 bg-[#152230] border border-[#455e78] font-pixel text-[6px] text-[#b9d4ee]">
+                              ⚙ {activeModules.length}/{slotCount}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-2 text-xs text-[#a8c2dc] mt-0.5">
+                            <span className="text-[#62e37d] font-bold">
+                              {formatRate(ratePerMin)}
+                            </span>
+                            <span className="inline-flex items-center gap-0.5">
+                              <BoltIcon className="w-3 h-3 shrink-0" />
+                              {powerMW} MW
+                            </span>
+                            {isAccel && (
+                              <span className="text-[#ff8a9b]">
+                                Heat {heatGenPerSec.toFixed(1)}/s
+                              </span>
+                            )}
+                            {activeModules.length > 0 && (
+                              <span className="text-[#ffe066]">
+                                [{activeModules
+                                  .map((m) => COMPOUND_BY_ID[m]?.formula ?? m)
+                                  .join(', ')}]
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Slim Individual Progress Pipe + Quick Controls */}
+                      <div className="flex items-center gap-2">
+                        <div className="gauge-track flex-1 !h-2.5">
+                          <div
+                            className={
+                              isOverheated
+                                ? 'gauge-fill-red'
+                                : isBrownout
+                                ? 'gauge-fill-yellow'
+                                : 'gauge-fill-green'
+                            }
+                            style={{
+                              width: `${Math.round(isOverheated ? state.acceleratorHeat : pct)}%`,
+                            }}
+                          />
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={!canBoost}
+                            onClick={() => onBoostRig(rig.id)}
+                            title={
+                              isOverheated
+                                ? 'Vent Cyclotron Heat (Free)'
+                                : `Boost #${rig.rigNumber} (${formatCash(boostCost)})`
+                            }
+                            className={`retro-btn px-1.5 py-1 text-[6px] ${
+                              isOverheated
+                                ? 'retro-btn-red'
+                                : canBoost
+                                ? 'retro-btn-green'
+                                : 'retro-btn-cream'
+                            }`}
+                          >
+                            {isOverheated ? 'VENT' : `⚡${formatCash(boostCost)}`}
+                          </button>
+
+                          {!isMax && (
+                            <button
+                              type="button"
+                              aria-expanded={upgradeOpen}
+                              onClick={() => onToggleRigUpgrade(rig.id)}
+                              className={`retro-btn px-1.5 py-1 text-[6px] ${
+                                upgradeOpen
+                                  ? 'retro-btn-blue'
+                                  : canLevelUp
+                                  ? 'retro-btn-gold'
+                                  : 'retro-btn-cream'
+                              }`}
+                            >
+                              {upgradeOpen
+                                ? `LV.${nextLevel} ▲`
+                                : nextUnlocksSlot
+                                ? `LV.${nextLevel} +⚙`
+                                : `LV.${nextLevel}`}
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            aria-expanded={configOpen}
+                            onClick={() => onToggleRigConfig(rig.id)}
+                            title="Mining Config: Element, Auto-Sell & Foundry Gear"
+                            className={`retro-btn px-2 py-1 text-[6px] ${
+                              configOpen ? 'retro-btn-blue' : 'retro-btn-cream'
+                            }`}
+                          >
+                            ⚙{configOpen ? ' ▲' : ''}
+                            {!configOpen && undiscoveredCompatible > 0 && (
+                              <span className="text-[#cc2936]">★</span>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Inline Upgrade Drawer */}
+                      {upgradeOpen && nextCost && (
+                        <div className="mt-1.5 p-2 bg-[#f2f0e4] border-2 border-[#182028] text-[#182028] space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-[#506070]">
+                            <span>
+                              Lv.{nextLevel}:{' '}
+                              <strong className="text-[#1c8a3b]">
+                                {powerMW} MW → {nextPowerMW} MW
+                              </strong>{' '}
+                              (-12% base MW)
+                              {isAccel && (
+                                <>
+                                  {' '}
+                                  • Heat{' '}
+                                  <strong className="text-[#2968b8]">
+                                    {heatGenPerSec.toFixed(1)} → {nextHeatGenPerSec.toFixed(1)}/s
+                                  </strong>
+                                </>
+                              )}
+                            </span>
+                            {nextUnlocksSlot && (
+                              <span className="px-1.5 py-0.5 bg-[#d8f5de] border border-[#0c4a1c] text-[#04240d] font-pixel text-[6px]">
+                                ★ SLOT #{nextSlotCount}
+                              </span>
+                            )}
+                          </div>
+                          <CostPills
+                            cost={nextCost}
+                            state={state}
+                            onInspectElement={onInspectRequirement}
+                          />
+                          <button
+                            type="button"
+                            disabled={!canLevelUp}
+                            onClick={() => onLevelUpRig(rig.id)}
+                            className={`retro-btn w-full py-1.5 text-[8px] ${
+                              canLevelUp ? 'retro-btn-gold' : 'retro-btn-cream'
+                            }`}
+                          >
+                            {nextUnlocksSlot
+                              ? `UPGRADE TO LV.${nextLevel} (+FOUNDRY SLOT #${nextSlotCount}!)`
+                              : `UPGRADE TO LV.${nextLevel} (-MW${isAccel ? ' • -HEAT' : ''})`}
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Inline Mining Config Drawer (Element Picker + Auto-Sell + 3-Slot Foundry Gear) */}
+                      {configOpen && (
+                        <div className="mt-1.5 p-2.5 bg-[#dcd8c6] border-2 border-[#182028] text-[#182028] space-y-2.5">
+                          <div className="flex items-center justify-between gap-2 pb-1 border-b border-[#182028]/25">
+                            <span className="font-pixel text-[8px] text-[#182028]">
+                              MINING CONFIG • {site.shortName.toUpperCase()} #{rig.rigNumber}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => onToggleRigConfig(rig.id)}
+                              className="font-pixel text-[7px] text-[#2968b8] underline cursor-pointer"
+                            >
+                              CLOSE ▲
+                            </button>
+                          </div>
+
+                          {/* Target Element Selector */}
+                          <div className="retro-screen p-2">
+                            <div className="flex items-center justify-between mb-1.5 gap-2">
+                              <span className="font-pixel text-[7px] text-[#ffe066]">
+                                PICK ELEMENT TO MINE (LIVE RATE):
+                              </span>
+                              <span className="text-xs text-[#a8c0d8] shrink-0">
+                                {compatible.length} compatible
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              {compatible.map((cand) => {
+                                const candMeta = CATEGORY_META[cand.category];
+                                const isSelected = rig.targetSymbol === cand.symbol;
+                                const isCollected = state.discovered.includes(cand.symbol);
+                                const qty = state.inventory[cand.symbol] ?? 0;
+                                const elCycle = getRigCycleSecForElement(
+                                  state,
+                                  rig.siteId,
+                                  rig.level,
+                                  cand.symbol,
+                                  activeModules
+                                );
+                                const elRate = getElementMiningRatePerMin(
+                                  state,
+                                  rig.siteId,
+                                  rig.level,
+                                  cand.symbol,
+                                  activeModules
+                                );
+
+                                return (
+                                  <button
+                                    key={cand.symbol}
+                                    type="button"
+                                    onClick={() => onRetargetRig(rig.id, cand.symbol)}
+                                    style={{
+                                      backgroundColor: isSelected ? candMeta.border : candMeta.bg,
+                                      borderColor: isSelected ? '#ffffff' : candMeta.border,
+                                      color: isSelected ? '#182028' : candMeta.text,
+                                    }}
+                                    className="p-2 border-2 text-left cursor-pointer transition-transform active:scale-95 flex flex-col justify-between"
+                                  >
+                                    <div className="flex items-center justify-between gap-1">
+                                      <span className="font-pixel text-[9px]">
+                                        {isSelected ? '▶' : ''}
+                                        {cand.symbol}
+                                      </span>
+                                      {!isCollected ? (
+                                        <span className="font-pixel text-[7px] px-1 bg-[#cc2936] text-white">
+                                          NEW
+                                        </span>
+                                      ) : (
+                                        <ElementVialIcon collected className="w-3.5 h-3.5" />
+                                      )}
+                                    </div>
+                                    <div className="text-sm leading-tight truncate mt-0.5 font-bold">
+                                      {cand.name}
+                                    </div>
+                                    <div className="flex items-center justify-between text-xs leading-tight mt-0.5 opacity-95">
+                                      <span>
+                                        {formatRate(elRate)} ({elCycle.toFixed(1)}s)
+                                      </span>
+                                      <span>x{qty}</span>
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          {/* Per-Rig Auto-Sell Toggle & Target Threshold Strip */}
+                          <div
+                            className={`px-2.5 py-2 border-2 border-[#182028] space-y-2 ${
+                              isActivelyAutoSelling
+                                ? 'bg-[#fff5cc]'
+                                : isAccumulatingForTarget
+                                ? 'bg-[#e6f2ff]'
+                                : 'bg-[#f2f0e4]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0 leading-tight">
+                                <div
+                                  className={`font-pixel text-[7px] ${
+                                    isActivelyAutoSelling
+                                      ? 'text-[#7a4b00]'
+                                      : isAccumulatingForTarget
+                                      ? 'text-[#1b4e8a]'
+                                      : 'text-[#506070]'
+                                  }`}
+                                >
+                                  {isActivelyAutoSelling
+                                    ? autoSellThreshold > 0
+                                      ? `$ AUTO-SELL ACTIVE (KEEP ${autoSellThreshold})`
+                                      : '$ AUTO-SELL ACTIVE'
+                                    : isAccumulatingForTarget
+                                    ? `⏳ STOCKING TO ${autoSellThreshold} (${ownedStock}/${autoSellThreshold})`
+                                    : 'AUTO-SELL HARVEST'}
+                                </div>
+                                <div className="text-sm text-[#182028]">
+                                  {isActivelyAutoSelling ? (
+                                    <>
+                                      Sells {el.symbol} at{' '}
+                                      <strong className="text-[#99610b]">
+                                        {formatCash(unitPrice)}
+                                      </strong>
+                                      /ea (~{formatCash(estCashPerMin)}/m)
+                                    </>
+                                  ) : isAccumulatingForTarget ? (
+                                    <>
+                                      Need <strong>{autoSellThreshold - ownedStock}</strong> more{' '}
+                                      {el.symbol}, then sells at{' '}
+                                      <strong className="text-[#99610b]">
+                                        {formatCash(unitPrice)}
+                                      </strong>
+                                      /ea
+                                    </>
+                                  ) : (
+                                    <>
+                                      Storing {el.symbol} • Market:{' '}
+                                      <strong className="text-[#506070]">
+                                        {formatCash(unitPrice)}
+                                      </strong>
+                                      /ea
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={autoSellOn}
+                                onClick={() => onToggleRigAutoSell(rig.id)}
+                                className={`retro-btn px-2.5 py-1.5 text-[8px] shrink-0 ${
+                                  autoSellOn ? 'retro-btn-gold' : 'retro-btn-cream'
+                                }`}
+                              >
+                                {autoSellOn ? 'AUTO-SELL: ON' : 'AUTO-SELL: OFF'}
+                              </button>
+                            </div>
+
+                            {autoSellOn && (
+                              <div className="pt-1.5 border-t border-[#182028]/25 flex flex-wrap items-center justify-between gap-1.5">
+                                <span className="font-pixel text-[7px] text-[#182028]">
+                                  SELL ABOVE STOCK:
+                                </span>
+                                <div className="flex flex-wrap items-center gap-1">
+                                  {AUTO_SELL_PRESETS.map((preset) => {
+                                    const active = autoSellThreshold === preset;
+                                    return (
+                                      <button
+                                        key={preset}
+                                        type="button"
+                                        onClick={() => onSetRigAutoSellThreshold(rig.id, preset)}
+                                        className={`px-1.5 py-0.5 border-2 border-[#182028] font-pixel text-[7px] cursor-pointer ${
+                                          active
+                                            ? 'bg-[#2968b8] text-white'
+                                            : 'bg-[#f8f7ee] text-[#182028]'
+                                        }`}
+                                      >
+                                        {preset === 0 ? '0 (ALL)' : preset}
+                                      </button>
+                                    );
+                                  })}
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={999999}
+                                    inputMode="numeric"
+                                    aria-label={`Auto-sell stockpile target for ${site.name} #${rig.rigNumber}`}
+                                    value={autoSellThreshold}
+                                    onChange={(e) => {
+                                      const raw = e.target.value;
+                                      if (raw === '') {
+                                        onSetRigAutoSellThreshold(rig.id, 0);
+                                        return;
+                                      }
+                                      const parsed = Number.parseInt(raw, 10);
+                                      if (!Number.isNaN(parsed)) {
+                                        onSetRigAutoSellThreshold(rig.id, parsed);
+                                      }
+                                    }}
+                                    className="w-16 px-1.5 py-0.5 bg-white border-2 border-[#182028] font-mono text-sm font-bold text-[#182028] text-right"
+                                  />
+                                </div>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* 3-Slot Foundry Gear Rack */}
+                          {(() => {
+                            const firstEmptyIdx = rigSlots.findIndex((s) => s === null);
+                            const storedSel = selectedModuleSlot[rig.id];
+                            const activeSlotIdx =
+                              storedSel !== undefined && storedSel >= 0 && storedSel < slotCount
+                                ? storedSel
+                                : firstEmptyIdx !== -1
+                                ? firstEmptyIdx
+                                : 0;
+                            const availableModules = COMPOUNDS.filter(
+                              (c) => (state.compounds?.[c.id] ?? 0) > 0
+                            );
+
+                            return (
+                              <div className="p-2 border-2 border-[#182028] bg-[#eef5fb] space-y-2">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <div className="font-pixel text-[8px] text-[#182028]">
+                                      ⚙ FOUNDRY GEAR SLOTS ({activeModules.length}/{slotCount} USED)
+                                    </div>
+                                    <div className="text-xs text-[#506070] leading-tight">
+                                      Stack crafted alloys — Slot 2 unlocks at Lv.3, Slot 3 at Lv.5.
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={onGoToFoundry}
+                                    className="retro-btn retro-btn-blue px-2 py-1 text-[7px] shrink-0"
+                                  >
+                                    FOUNDRY ▸
+                                  </button>
+                                </div>
+
+                                <div className="grid grid-cols-1 gap-1.5">
+                                  {[0, 1, 2].map((slotIdx) => {
+                                    const unlockLv = slotIdx === 0 ? 1 : slotIdx === 1 ? 3 : 5;
+                                    const isUnlocked = slotIdx < slotCount;
+                                    const installedId = isUnlocked ? rigSlots[slotIdx] : null;
+                                    const installedDef = installedId
+                                      ? COMPOUND_BY_ID[installedId]
+                                      : null;
+                                    const isSelectedSlot = isUnlocked && activeSlotIdx === slotIdx;
+
+                                    if (!isUnlocked) {
+                                      return (
+                                        <div
+                                          key={slotIdx}
+                                          className="px-2 py-1.5 border-2 border-dashed border-[#8a9cb0] bg-[#dfe6ee] flex items-center justify-between gap-2 opacity-80"
+                                        >
+                                          <span className="font-pixel text-[7px] text-[#506070]">
+                                            🔒 SLOT #{slotIdx + 1}
+                                          </span>
+                                          <span className="font-pixel text-[7px] text-[#2968b8]">
+                                            UNLOCKS AT LV.{unlockLv}
+                                          </span>
+                                        </div>
+                                      );
+                                    }
+
+                                    return (
+                                      <div
+                                        key={slotIdx}
+                                        onClick={() => onSelectModuleSlot(rig.id, slotIdx)}
+                                        role="button"
+                                        tabIndex={0}
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Enter' || e.key === ' ') {
+                                            e.preventDefault();
+                                            onSelectModuleSlot(rig.id, slotIdx);
+                                          }
+                                        }}
+                                        className={`px-2 py-1.5 border-2 flex items-center justify-between gap-2 cursor-pointer ${
+                                          isSelectedSlot
+                                            ? 'bg-[#fffbe6] border-[#2968b8] shadow-[inset_0_0_0_1px_#2968b8]'
+                                            : 'bg-[#f8f7ee] border-[#182028]'
+                                        }`}
+                                      >
+                                        {installedDef ? (
+                                          <div className="flex items-center gap-2 min-w-0">
+                                            <div className="w-7 h-7 border border-[#182028] bg-[#182330] shrink-0 overflow-hidden">
+                                              <CompoundPixelIcon
+                                                id={installedDef.id}
+                                                className="w-full h-full"
+                                              />
+                                            </div>
+                                            <div className="min-w-0 leading-tight">
+                                              <div className="font-pixel text-[7px] text-[#182028] truncate">
+                                                SLOT #{slotIdx + 1}: {installedDef.name}
+                                              </div>
+                                              <div className="text-xs font-bold text-[#0c4a1c]">
+                                                {installedDef.moduleEffect.summary}
+                                              </div>
+                                            </div>
+                                          </div>
+                                        ) : (
+                                          <div className="min-w-0 leading-tight">
+                                            <div className="font-pixel text-[7px] text-[#2968b8]">
+                                              {isSelectedSlot ? '▶ ' : ''}SLOT #{slotIdx + 1}: EMPTY
+                                            </div>
+                                            <div className="text-xs text-[#506070]">
+                                              {isSelectedSlot
+                                                ? 'Tap a Foundry module below to install'
+                                                : 'Tap to select this slot'}
+                                            </div>
+                                          </div>
+                                        )}
+
+                                        {installedDef ? (
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              onEquipRigModule(rig.id, slotIdx, null);
+                                            }}
+                                            className="retro-btn retro-btn-cream px-2 py-1 text-[7px] shrink-0"
+                                          >
+                                            UNEQUIP
+                                          </button>
+                                        ) : (
+                                          <span className="font-pixel text-[6px] px-1.5 py-0.5 bg-[#e7e5d6] border border-[#182028] text-[#182028] shrink-0">
+                                            {isSelectedSlot ? 'ACTIVE' : 'SELECT'}
+                                          </span>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+
+                                {availableModules.length === 0 ? (
+                                  <div className="text-xs text-[#506070]">
+                                    No spare modules in Foundry stock — craft alloys in{' '}
+                                    <strong>TOWN → FOUNDRY</strong>!
+                                  </div>
+                                ) : (
+                                  <div className="space-y-1">
+                                    <div className="font-pixel text-[6px] text-[#506070]">
+                                      TAP TO INSTALL INTO SLOT #{activeSlotIdx + 1}:
+                                    </div>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                      {availableModules.map((mod) => {
+                                        const avail = state.compounds?.[mod.id] ?? 0;
+                                        return (
+                                          <button
+                                            key={mod.id}
+                                            type="button"
+                                            onClick={() =>
+                                              onEquipRigModule(rig.id, activeSlotIdx, mod.id)
+                                            }
+                                            className="p-1.5 bg-[#f8f7ee] hover:bg-[#e6faea] border-2 border-[#182028] flex items-center gap-2 text-left cursor-pointer transition-transform active:translate-y-0.5"
+                                          >
+                                            <div className="w-8 h-8 border border-[#182028] bg-[#182330] shrink-0 overflow-hidden">
+                                              <CompoundPixelIcon
+                                                id={mod.id}
+                                                className="w-full h-full"
+                                              />
+                                            </div>
+                                            <div className="min-w-0 flex-1 leading-tight">
+                                              <div className="font-pixel text-[7px] text-[#182028] truncate">
+                                                {mod.name} (x{avail})
+                                              </div>
+                                              <div className="text-xs font-bold text-[#1c8a3b]">
+                                                {mod.moduleEffect.summary}
+                                              </div>
+                                            </div>
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}
