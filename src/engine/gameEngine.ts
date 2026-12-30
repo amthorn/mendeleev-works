@@ -2,7 +2,10 @@ import { ELEMENTS, ELEMENT_BY_SYMBOL, ELEMENTS_BY_SITE } from '../data/elements'
 import {
   BASE_POWER_CAPACITY_MW,
   CONTRACT_TEMPLATES,
+  POWER_PER_FISSION_MW,
+  POWER_PER_FUSION_MW,
   POWER_PER_GENERATOR_MW,
+  POWER_PER_GEOTHERMAL_MW,
   SITE_BY_ID,
   UPGRADE_BY_ID,
   getBuyRigCost,
@@ -56,7 +59,13 @@ export function isAcceleratorSite(siteId: SiteId): boolean {
 }
 
 export function getMaxPowerMW(state: GameState): number {
-  return BASE_POWER_CAPACITY_MW + state.upgrades.generators * POWER_PER_GENERATOR_MW;
+  return (
+    BASE_POWER_CAPACITY_MW +
+    (state.upgrades.generators ?? 0) * POWER_PER_GENERATOR_MW +
+    (state.upgrades.geothermal_plants ?? 0) * POWER_PER_GEOTHERMAL_MW +
+    (state.upgrades.fission_reactors ?? 0) * POWER_PER_FISSION_MW +
+    (state.upgrades.fusion_reactors ?? 0) * POWER_PER_FUSION_MW
+  );
 }
 
 export function getTransmissionSavingsFactor(state: GameState): number {
@@ -372,6 +381,9 @@ export function createInitialState(now = Date.now()): GameState {
     rigs: [starterRig],
     upgrades: {
       generators: 0,
+      geothermal_plants: 0,
+      fission_reactors: 0,
+      fusion_reactors: 0,
       transmission: 0,
       drills: 0,
       cryo: 0,

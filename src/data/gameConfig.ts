@@ -594,13 +594,16 @@ export function getRigLevelUpCost(siteId: SiteId, nextLevel: number): ResourceCo
 
 export const BASE_POWER_CAPACITY_MW = 24;
 export const POWER_PER_GENERATOR_MW = 40;
+export const POWER_PER_GEOTHERMAL_MW = 120;
+export const POWER_PER_FISSION_MW = 300;
+export const POWER_PER_FUSION_MW = 600;
 
 export const UPGRADES: UpgradeDef[] = [
   {
     id: 'generators',
     name: 'Solar & Steam Generators',
-    shortDesc: 'Expands municipal grid capacity (+40 MW per level) to power large multi-rig fleets.',
-    effectSummary: (lvl) => `Grid Capacity: ${BASE_POWER_CAPACITY_MW + lvl * POWER_PER_GENERATOR_MW} MW`,
+    shortDesc: 'Expands municipal grid capacity (+40 MW per level) to power early & mid-game fleets.',
+    effectSummary: (lvl) => `+${lvl * POWER_PER_GENERATOR_MW} MW Grid Capacity`,
     maxLevel: 30,
     keyElements: ['Si', 'Fe', 'Cu', 'Al', 'Ag', 'Ti', 'W', 'U'],
     getCost: (nextLevel): ResourceCost => {
@@ -623,6 +626,105 @@ export const UPGRADES: UpgradeDef[] = [
         };
       }
       return { cash, elements: { U: 2 * (nextLevel - 23), Ti: 18, W: 14 } };
+    },
+  },
+  {
+    id: 'geothermal_plants',
+    name: 'Geothermal & Molten-Salt Plants',
+    shortDesc: 'Deep-crust molten-salt turbines delivering +120 MW per level for heavy Sector 4 drill fleets.',
+    effectSummary: (lvl) => `+${lvl * POWER_PER_GEOTHERMAL_MW} MW Grid Capacity`,
+    maxLevel: 15,
+    keyElements: ['Na', 'Li', 'Ti', 'W', 'Zr', 'Ta', 'Au'],
+    getCost: (nextLevel): ResourceCost => {
+      const cash = roundCleanCash(
+        18_000 * Math.pow(1.42, nextLevel - 1) * getUpgradeLevelCostMultiplier(nextLevel, 15)
+      );
+      const minUpgrade = nextLevel === 1 ? { id: 'generators' as const, level: 15 } : undefined;
+      if (nextLevel <= 5) {
+        return {
+          cash,
+          elements: { Na: 18 + 6 * nextLevel, Li: 12 + 4 * nextLevel, Ti: 10 + 4 * nextLevel },
+          minUpgrade,
+        };
+      }
+      if (nextLevel <= 10) {
+        const k = nextLevel - 5;
+        return {
+          cash,
+          elements: { Ti: 18 + 5 * k, W: 10 + 4 * k, Zr: 8 + 3 * k },
+        };
+      }
+      const k = nextLevel - 10;
+      return {
+        cash,
+        elements: { W: 18 + 5 * k, Zr: 14 + 4 * k, Ta: 8 + 3 * k, Au: 4 + 2 * k },
+      };
+    },
+  },
+  {
+    id: 'fission_reactors',
+    name: 'Nuclear Fission Reactors',
+    shortDesc: 'Heavy-shielded municipal fission stations generating +300 MW per level for late-game colliders.',
+    effectSummary: (lvl) => `+${lvl * POWER_PER_FISSION_MW} MW Grid Capacity`,
+    maxLevel: 12,
+    keyElements: ['U', 'Th', 'Pb', 'Zr', 'Cd', 'W', 'Pu', 'He'],
+    getCost: (nextLevel): ResourceCost => {
+      const cash = roundCleanCash(
+        65_000 * Math.pow(1.48, nextLevel - 1) * getUpgradeLevelCostMultiplier(nextLevel, 12)
+      );
+      const minUpgrade = nextLevel === 1 ? { id: 'generators' as const, level: 20 } : undefined;
+      if (nextLevel <= 4) {
+        return {
+          cash,
+          elements: { U: 4 + 3 * nextLevel, Pb: 20 + 8 * nextLevel, Zr: 12 + 4 * nextLevel },
+          minUpgrade,
+        };
+      }
+      if (nextLevel <= 8) {
+        const k = nextLevel - 4;
+        return {
+          cash,
+          elements: { U: 12 + 4 * k, Th: 10 + 3 * k, Cd: 10 + 3 * k, W: 14 + 4 * k },
+        };
+      }
+      const k = nextLevel - 8;
+      return {
+        cash,
+        elements: { U: 20 + 5 * k, Pu: 4 + 3 * k, Pb: 35 + 10 * k, He: 24 + 6 * k },
+      };
+    },
+  },
+  {
+    id: 'fusion_reactors',
+    name: 'Tokamak Fusion Reactors',
+    shortDesc: 'Endgame magnetic-confinement fusion stations outputting +600 MW per level to power every rig.',
+    effectSummary: (lvl) => `+${lvl * POWER_PER_FUSION_MW} MW Grid Capacity`,
+    maxLevel: 10,
+    keyElements: ['H', 'He', 'Li', 'Nb', 'Nd', 'W', 'Pt', 'Pu'],
+    getCost: (nextLevel): ResourceCost => {
+      const cash = roundCleanCash(
+        220_000 * Math.pow(1.52, nextLevel - 1) * getUpgradeLevelCostMultiplier(nextLevel, 10)
+      );
+      const minUpgrade = nextLevel === 1 ? { id: 'fission_reactors' as const, level: 5 } : undefined;
+      if (nextLevel <= 3) {
+        return {
+          cash,
+          elements: { H: 30 + 12 * nextLevel, Li: 20 + 8 * nextLevel, He: 24 + 8 * nextLevel, Nb: 10 + 4 * nextLevel },
+          minUpgrade,
+        };
+      }
+      if (nextLevel <= 7) {
+        const k = nextLevel - 3;
+        return {
+          cash,
+          elements: { He: 32 + 10 * k, Nb: 16 + 5 * k, Nd: 12 + 4 * k, W: 20 + 6 * k },
+        };
+      }
+      const k = nextLevel - 7;
+      return {
+        cash,
+        elements: { He: 50 + 12 * k, W: 30 + 8 * k, Pt: 10 + 4 * k, Pu: 10 + 4 * k },
+      };
     },
   },
   {
