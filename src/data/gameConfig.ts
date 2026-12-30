@@ -19,7 +19,6 @@ export const SITES: SiteDef[] = [
     tagline: 'Open-pit iron, copper, carbon & oxide ore seams.',
     baseCycleSec: 2.5,
     basePowerMW: 4,
-    powerPerLevelMW: 2,
     maxLevel: 5,
     maxRigs: 6,
     defaultTarget: 'Cu',
@@ -35,7 +34,6 @@ export const SITES: SiteDef[] = [
     tagline: 'Clay-rich open pit yielding Al, Si, Ca & Sulfur.',
     baseCycleSec: 2.8,
     basePowerMW: 5,
-    powerPerLevelMW: 2,
     maxLevel: 5,
     maxRigs: 6,
     defaultTarget: 'Si',
@@ -50,8 +48,7 @@ export const SITES: SiteDef[] = [
     shortName: 'Galena Shaft',
     tagline: 'Timber-braced shaft tapping P, Zn, Sn & Lead.',
     baseCycleSec: 3.3,
-    basePowerMW: 6,
-    powerPerLevelMW: 3,
+    basePowerMW: 7,
     maxLevel: 5,
     maxRigs: 6,
     defaultTarget: 'Zn',
@@ -66,8 +63,7 @@ export const SITES: SiteDef[] = [
     shortName: 'Alloy Mine',
     tagline: 'Hard-rock vein extracting Cr, Mn, Co & Nickel.',
     baseCycleSec: 3.9,
-    basePowerMW: 8,
-    powerPerLevelMW: 3,
+    basePowerMW: 9,
     maxLevel: 5,
     maxRigs: 6,
     defaultTarget: 'Ni',
@@ -82,8 +78,7 @@ export const SITES: SiteDef[] = [
     shortName: 'Silver Vein',
     tagline: 'Hydrothermal lode bearing Ag, Ba, Hg & Bismuth.',
     baseCycleSec: 4.5,
-    basePowerMW: 10,
-    powerPerLevelMW: 4,
+    basePowerMW: 12,
     maxLevel: 5,
     maxRigs: 6,
     defaultTarget: 'Ag',
@@ -98,8 +93,7 @@ export const SITES: SiteDef[] = [
     shortName: 'Metalloid Drift',
     tagline: 'Semiconductor seams yielding Ga, Ge, As & Antimony.',
     baseCycleSec: 5.0,
-    basePowerMW: 12,
-    powerPerLevelMW: 4,
+    basePowerMW: 16,
     maxLevel: 5,
     maxRigs: 6,
     defaultTarget: 'Ge',
@@ -116,8 +110,7 @@ export const SITES: SiteDef[] = [
     shortName: 'Brine Pond',
     tagline: 'Sun-baked salt pans concentrating H, Na, Cl & Mg.',
     baseCycleSec: 3.1,
-    basePowerMW: 6,
-    powerPerLevelMW: 3,
+    basePowerMW: 7,
     maxLevel: 5,
     maxRigs: 6,
     defaultTarget: 'Na',
@@ -132,8 +125,7 @@ export const SITES: SiteDef[] = [
     shortName: 'Lithium Pan',
     tagline: 'Alkaline desert basin harvesting Li, K, B & Fluorine.',
     baseCycleSec: 3.7,
-    basePowerMW: 8,
-    powerPerLevelMW: 3,
+    basePowerMW: 10,
     maxLevel: 5,
     maxRigs: 6,
     defaultTarget: 'Li',
@@ -148,8 +140,7 @@ export const SITES: SiteDef[] = [
     shortName: 'Halide Vat',
     tagline: 'Pressurized brine vats yielding Br, I, Rb & Strontium.',
     baseCycleSec: 4.3,
-    basePowerMW: 10,
-    powerPerLevelMW: 4,
+    basePowerMW: 14,
     maxLevel: 5,
     maxRigs: 6,
     defaultTarget: 'Br',
@@ -164,8 +155,7 @@ export const SITES: SiteDef[] = [
     shortName: 'Alkali Well',
     tagline: 'Geothermal spring tapping Be, Cs, Se & Tellurium.',
     baseCycleSec: 4.9,
-    basePowerMW: 12,
-    powerPerLevelMW: 4,
+    basePowerMW: 18,
     maxLevel: 5,
     maxRigs: 6,
     defaultTarget: 'Cs',
@@ -180,8 +170,7 @@ export const SITES: SiteDef[] = [
     shortName: 'Flue Collector',
     tagline: 'Electrostatic precipitator capturing Cd, In, Tl & Po.',
     baseCycleSec: 5.5,
-    basePowerMW: 15,
-    powerPerLevelMW: 5,
+    basePowerMW: 24,
     maxLevel: 5,
     maxRigs: 6,
     defaultTarget: 'In',
@@ -196,8 +185,7 @@ export const SITES: SiteDef[] = [
     shortName: 'Radio Evap.',
     tagline: 'Lead-lined evaporator isolating At, Fr & Radium.',
     baseCycleSec: 6.2,
-    basePowerMW: 18,
-    powerPerLevelMW: 6,
+    basePowerMW: 32,
     maxLevel: 5,
     maxRigs: 6,
     defaultTarget: 'Ra',
@@ -214,8 +202,7 @@ export const SITES: SiteDef[] = [
     shortName: 'Air Tower',
     tagline: 'Cryogenic distillation column drawing N, He, Ne & Ar.',
     baseCycleSec: 4.0,
-    basePowerMW: 12,
-    powerPerLevelMW: 4,
+    basePowerMW: 18,
     maxLevel: 5,
     maxRigs: 6,
     defaultTarget: 'N',
@@ -230,8 +217,7 @@ export const SITES: SiteDef[] = [
     shortName: 'Noble Still',
     tagline: 'Ultra-cold trace column capturing Kr, Xe & Radon.',
     baseCycleSec: 5.4,
-    basePowerMW: 16,
-    powerPerLevelMW: 5,
+    basePowerMW: 26,
     maxLevel: 5,
     maxRigs: 6,
     defaultTarget: 'Kr',
@@ -248,8 +234,7 @@ export const SITES: SiteDef[] = [
     shortName: 'Ti-W Bore',
     tagline: 'Deep mantle drill tapping Ti, V, Mo & Tungsten.',
     baseCycleSec: 5.2,
-    basePowerMW: 18,
-    powerPerLevelMW: 6,
+    basePowerMW: 42,
     maxLevel: 5,
     maxRigs: 6,
     defaultTarget: 'Ti',
@@ -268,8 +253,7 @@ export const SITES: SiteDef[] = [
     shortName: 'Refractory Rig',
     tagline: 'High-pressure drill mining Zr, Nb, Hf & Tantalum.',
     baseCycleSec: 5.8,
-    basePowerMW: 22,
-    powerPerLevelMW: 7,
+    basePowerMW: 52,
     maxLevel: 5,
     maxRigs: 6,
     defaultTarget: 'Zr',
@@ -284,8 +268,7 @@ export const SITES: SiteDef[] = [
     shortName: 'Gold-Pt Rig',
     tagline: 'Precious-metal deep shaft yielding Au, Pt, Pd & Rh.',
     baseCycleSec: 6.4,
-    basePowerMW: 24,
-    powerPerLevelMW: 7,
+    basePowerMW: 62,
     maxLevel: 5,
     maxRigs: 6,
     defaultTarget: 'Au',
@@ -300,8 +283,7 @@ export const SITES: SiteDef[] = [
     shortName: 'Os-Ir Sinker',
     tagline: 'Ultra-dense mantle sinker for Ru, Os, Ir & Rhenium.',
     baseCycleSec: 6.8,
-    basePowerMW: 26,
-    powerPerLevelMW: 8,
+    basePowerMW: 72,
     maxLevel: 5,
     maxRigs: 6,
     defaultTarget: 'Os',
@@ -316,8 +298,7 @@ export const SITES: SiteDef[] = [
     shortName: 'Rare-Earth I',
     tagline: 'Monazite sand auger extracting Sc, Y, La & Cerium.',
     baseCycleSec: 6.6,
-    basePowerMW: 26,
-    powerPerLevelMW: 8,
+    basePowerMW: 68,
     maxLevel: 5,
     maxRigs: 6,
     defaultTarget: 'La',
@@ -332,8 +313,7 @@ export const SITES: SiteDef[] = [
     shortName: 'Rare-Earth II',
     tagline: 'High-flux separator refining Pr, Nd, Pm & Samarium.',
     baseCycleSec: 7.0,
-    basePowerMW: 28,
-    powerPerLevelMW: 8,
+    basePowerMW: 78,
     maxLevel: 5,
     maxRigs: 6,
     defaultTarget: 'Nd',
@@ -348,8 +328,7 @@ export const SITES: SiteDef[] = [
     shortName: 'Rare-Earth III',
     tagline: 'Luminescent ore rig isolating Eu, Gd, Tb & Dy.',
     baseCycleSec: 7.4,
-    basePowerMW: 30,
-    powerPerLevelMW: 9,
+    basePowerMW: 88,
     maxLevel: 5,
     maxRigs: 6,
     defaultTarget: 'Eu',
@@ -364,8 +343,7 @@ export const SITES: SiteDef[] = [
     shortName: 'Rare-Earth IV',
     tagline: 'Deep ionic clay drill mining Ho, Er, Tm & Ytterbium.',
     baseCycleSec: 7.8,
-    basePowerMW: 32,
-    powerPerLevelMW: 9,
+    basePowerMW: 98,
     maxLevel: 5,
     maxRigs: 6,
     defaultTarget: 'Er',
@@ -380,8 +358,7 @@ export const SITES: SiteDef[] = [
     shortName: 'Actinide Bore',
     tagline: 'Shielded pitchblende shaft yielding Lu, Ac, Th & U.',
     baseCycleSec: 8.2,
-    basePowerMW: 36,
-    powerPerLevelMW: 10,
+    basePowerMW: 115,
     maxLevel: 5,
     maxRigs: 6,
     defaultTarget: 'U',
@@ -398,8 +375,8 @@ export const SITES: SiteDef[] = [
     shortName: 'Isotope Breeder',
     tagline: 'Neutron-flux chamber synthesizing Tc, Pa, Np & Pu.',
     baseCycleSec: 8.4,
-    basePowerMW: 45,
-    powerPerLevelMW: 12,
+    basePowerMW: 140,
+    baseHeatPerSec: 3.0,
     maxLevel: 5,
     maxRigs: 4,
     defaultTarget: 'Np',
@@ -407,7 +384,7 @@ export const SITES: SiteDef[] = [
       cash: 12000,
       elements: { U: 6, W: 10, He: 16 },
       minUpgrade: { id: 'cryo', level: 1 },
-      minPowerCapacity: 110,
+      minPowerCapacity: 450,
     },
     accentColor: '#cc2952',
     tier: 5,
@@ -419,8 +396,8 @@ export const SITES: SiteDef[] = [
     shortName: 'Cyclotron I',
     tagline: 'Heavy-ion ring forging Am, Cm, Bk & Californium.',
     baseCycleSec: 9.0,
-    basePowerMW: 50,
-    powerPerLevelMW: 14,
+    basePowerMW: 170,
+    baseHeatPerSec: 4.5,
     maxLevel: 5,
     maxRigs: 4,
     defaultTarget: 'Am',
@@ -435,8 +412,8 @@ export const SITES: SiteDef[] = [
     shortName: 'Collider II',
     tagline: 'High-luminosity collider producing Es, Fm, Md & No.',
     baseCycleSec: 9.6,
-    basePowerMW: 55,
-    powerPerLevelMW: 15,
+    basePowerMW: 200,
+    baseHeatPerSec: 6.0,
     maxLevel: 5,
     maxRigs: 4,
     defaultTarget: 'Md',
@@ -451,8 +428,8 @@ export const SITES: SiteDef[] = [
     shortName: 'Beamline III',
     tagline: 'Superconducting linac synthesizing Lr, Rf, Db & Sg.',
     baseCycleSec: 10.2,
-    basePowerMW: 60,
-    powerPerLevelMW: 16,
+    basePowerMW: 230,
+    baseHeatPerSec: 7.5,
     maxLevel: 5,
     maxRigs: 4,
     defaultTarget: 'Rf',
@@ -467,8 +444,8 @@ export const SITES: SiteDef[] = [
     shortName: 'Synchrotron IV',
     tagline: 'Magnetic storage ring fusing Bh, Hs, Mt & Ds.',
     baseCycleSec: 10.8,
-    basePowerMW: 65,
-    powerPerLevelMW: 18,
+    basePowerMW: 260,
+    baseHeatPerSec: 9.5,
     maxLevel: 5,
     maxRigs: 4,
     defaultTarget: 'Hs',
@@ -483,8 +460,8 @@ export const SITES: SiteDef[] = [
     shortName: 'Ion Forge V',
     tagline: 'Cold-fusion target chamber creating Rg, Cn, Nh & Fl.',
     baseCycleSec: 11.4,
-    basePowerMW: 70,
-    powerPerLevelMW: 18,
+    basePowerMW: 290,
+    baseHeatPerSec: 11.5,
     maxLevel: 5,
     maxRigs: 4,
     defaultTarget: 'Cn',
@@ -499,8 +476,8 @@ export const SITES: SiteDef[] = [
     shortName: 'Stability Ring',
     tagline: 'Pinnacle municipal collider synthesizing Mc, Lv, Ts & Og.',
     baseCycleSec: 12.2,
-    basePowerMW: 80,
-    powerPerLevelMW: 20,
+    basePowerMW: 340,
+    baseHeatPerSec: 14.0,
     maxLevel: 5,
     maxRigs: 4,
     defaultTarget: 'Og',
@@ -606,7 +583,7 @@ export const UPGRADES: UpgradeDef[] = [
     shortDesc: 'Expands municipal grid capacity (+40 MW per level) to power early & mid-game fleets.',
     effectSummary: (lvl) => `+${lvl * POWER_PER_GENERATOR_MW} MW Grid Capacity`,
     maxLevel: 30,
-    keyElements: ['Si', 'Fe', 'Cu', 'Al', 'Ag', 'Ti', 'W', 'U'],
+    keyElements: ['Si', 'Fe', 'Cu', 'Al', 'Zn', 'Mg', 'Ag', 'Ti', 'W', 'U'],
     getCost: (nextLevel): ResourceCost => {
       const cash = roundCleanCash(
         80 * Math.pow(1.36, nextLevel - 1) * getUpgradeLevelCostMultiplier(nextLevel, 30)
@@ -617,13 +594,22 @@ export const UPGRADES: UpgradeDef[] = [
       if (nextLevel <= 8) {
         return { cash, elements: { Si: 6 * (nextLevel - 2), Cu: 5 * (nextLevel - 2), Al: 5 * (nextLevel - 2) } };
       }
-      if (nextLevel <= 15) {
-        return { cash, elements: { Ag: 3 * (nextLevel - 7), Ti: 4 * (nextLevel - 7), Si: 16 } };
-      }
-      if (nextLevel <= 23) {
+      if (nextLevel <= 12) {
+        const k = nextLevel - 8;
         return {
           cash,
-          elements: { Ti: 4 * (nextLevel - 13), W: 3 * (nextLevel - 14), Ag: 16 },
+          elements: { Ag: 3 * k, Zn: 6 + 3 * k, Mg: 8 + 4 * k },
+        };
+      }
+      if (nextLevel <= 17) {
+        const k = nextLevel - 12;
+        return { cash, elements: { Ag: 8 + 2 * k, Ti: 4 * k, Si: 18 } };
+      }
+      if (nextLevel <= 23) {
+        const k = nextLevel - 17;
+        return {
+          cash,
+          elements: { Ti: 12 + 3 * k, W: 4 + 3 * k, Ag: 16 },
         };
       }
       return { cash, elements: { U: 2 * (nextLevel - 23), Ti: 18, W: 14 } };
@@ -638,9 +624,9 @@ export const UPGRADES: UpgradeDef[] = [
     keyElements: ['Na', 'Li', 'Ti', 'W', 'Zr', 'Ta', 'Au'],
     getCost: (nextLevel): ResourceCost => {
       const cash = roundCleanCash(
-        18_000 * Math.pow(1.42, nextLevel - 1) * getUpgradeLevelCostMultiplier(nextLevel, 15)
+        14_000 * Math.pow(1.42, nextLevel - 1) * getUpgradeLevelCostMultiplier(nextLevel, 15)
       );
-      const minUpgrade = nextLevel === 1 ? { id: 'generators' as const, level: 15 } : undefined;
+      const minUpgrade = nextLevel === 1 ? { id: 'generators' as const, level: 10 } : undefined;
       if (nextLevel <= 5) {
         return {
           cash,
@@ -673,7 +659,7 @@ export const UPGRADES: UpgradeDef[] = [
       const cash = roundCleanCash(
         65_000 * Math.pow(1.48, nextLevel - 1) * getUpgradeLevelCostMultiplier(nextLevel, 12)
       );
-      const minUpgrade = nextLevel === 1 ? { id: 'generators' as const, level: 20 } : undefined;
+      const minUpgrade = nextLevel === 1 ? { id: 'geothermal_plants' as const, level: 4 } : undefined;
       if (nextLevel <= 4) {
         return {
           cash,
@@ -706,7 +692,7 @@ export const UPGRADES: UpgradeDef[] = [
       const cash = roundCleanCash(
         220_000 * Math.pow(1.52, nextLevel - 1) * getUpgradeLevelCostMultiplier(nextLevel, 10)
       );
-      const minUpgrade = nextLevel === 1 ? { id: 'fission_reactors' as const, level: 5 } : undefined;
+      const minUpgrade = nextLevel === 1 ? { id: 'fission_reactors' as const, level: 4 } : undefined;
       if (nextLevel <= 3) {
         return {
           cash,

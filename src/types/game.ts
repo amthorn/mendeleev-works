@@ -86,6 +86,8 @@ export type LandmarkId =
 export interface RigModuleEffect {
   speedBonus?: number; // e.g. 0.25 => +25% mining speed
   powerSavings?: number; // e.g. 0.20 => -20% MW draw
+  powerDrawBonus?: number; // e.g. 0.15 => +15% MW draw (overclock trade-off)
+  heatReduction?: number; // e.g. 0.15 => -15% Accelerator heat generation
   autoSellBonus?: number; // e.g. 0.20 => +20% cash on rig auto-sell
   summary: string;
 }
@@ -143,7 +145,7 @@ export interface SiteDef {
   tagline: string;
   baseCycleSec: number;
   basePowerMW: number;
-  powerPerLevelMW: number;
+  baseHeatPerSec?: number; // Accelerator thermal load per rig at Lv.1
   maxLevel: number;
   maxRigs: number;
   defaultTarget: string;
