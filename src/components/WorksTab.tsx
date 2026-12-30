@@ -32,7 +32,7 @@ import { CostPills } from './CostPills';
 import { BoltIcon, ElementVialIcon, SitePixelIcon, UpgradePixelIcon } from './PixelIcons';
 
 const COLLAPSED_SITES_STORAGE_KEY = 'mendeleev_collapsed_sites_v1';
-const AUTO_SELL_PRESETS = [0, 10, 25, 50, 100];
+const AUTO_SELL_PRESETS = [0, 10, 25, 50, 100, 200, 300];
 
 interface WorksTabProps {
   mode: 'rigs' | 'shop';
