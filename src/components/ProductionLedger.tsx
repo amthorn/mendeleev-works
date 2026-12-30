@@ -43,6 +43,16 @@ import {
 
 const AUTO_SELL_PRESETS = [0, 10, 25, 50, 100, 200, 300];
 
+export type RigSortKey = 'atomic' | 'alpha' | 'speed' | 'mw';
+export type RigSortDir = 'asc' | 'desc';
+
+const SORT_OPTIONS: { key: RigSortKey; label: string }[] = [
+  { key: 'atomic', label: 'ATOMIC #' },
+  { key: 'alpha', label: 'A-Z' },
+  { key: 'speed', label: 'SPEED' },
+  { key: 'mw', label: 'MW' },
+];
+
 export interface ElementLedgerGroup {
   el: ElementDef;
   site: SiteDef;
@@ -55,6 +65,10 @@ interface ProductionLedgerProps {
   visibleRigCount: number;
   fleetSectorFilter: 'all' | SectorId;
   onSelectSectorFilter: (filter: 'all' | SectorId) => void;
+  sortKey: RigSortKey;
+  sortDir: RigSortDir;
+  onSelectSortKey: (key: RigSortKey) => void;
+  onToggleSortDir: () => void;
   expandedElements: Record<string, boolean>;
   onToggleElementExpanded: (symbol: string) => void;
   onSetAllExpanded: (expanded: boolean) => void;
@@ -116,6 +130,10 @@ export function ProductionLedger({
   visibleRigCount,
   fleetSectorFilter,
   onSelectSectorFilter,
+  sortKey,
+  sortDir,
+  onSelectSortKey,
+  onToggleSortDir,
   expandedElements,
   onToggleElementExpanded,
   onSetAllExpanded,
@@ -142,7 +160,7 @@ export function ProductionLedger({
 
   return (
     <>
-      {/* Production Ledger Header & Sector Filters */}
+      {/* Production Ledger Header, Sort Controls & Sector Filters */}
       {elementGroups.length > 0 && (
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -176,6 +194,42 @@ export function ProductionLedger({
               )}
             </div>
           </div>
+
+          {/* Sort Controls Bar */}
+          {state.rigs.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="font-pixel text-[7px] text-[#b9cde0] mr-0.5 drop-shadow-[1px_1px_0_#0d151e]">
+                SORT:
+              </span>
+              {SORT_OPTIONS.map((opt) => {
+                const active = sortKey === opt.key;
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onSelectSortKey(opt.key)}
+                    className={`px-2 py-1 border-2 border-[#182028] font-pixel text-[7px] cursor-pointer ${
+                      active
+                        ? 'bg-[#ffe066] text-[#182028] shadow-[inset_0_1px_0_rgba(255,255,255,0.6)]'
+                        : 'bg-[#233345] text-[#d5e3f2] hover:bg-[#2d4157]'
+                    }`}
+                  >
+                    {opt.label}
+                    {active ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={onToggleSortDir}
+                title={sortDir === 'asc' ? 'Switch to descending order' : 'Switch to ascending order'}
+                className="px-2 py-1 border-2 border-[#182028] bg-[#f8f7ee] text-[#182028] font-pixel text-[7px] cursor-pointer hover:bg-[#e7e5d6]"
+              >
+                {sortDir === 'asc' ? '▲ ASC' : '▼ DESC'}
+              </button>
+            </div>
+          )}
 
           {state.rigs.length >= 5 && (
             <div className="flex flex-wrap gap-1">
@@ -337,6 +391,9 @@ export function ProductionLedger({
                 />
                 <span className="absolute top-0 left-0 px-1 py-0.5 bg-[#182028]/85 font-pixel text-[7px] leading-none text-white">
                   {el.symbol}
+                </span>
+                <span className="absolute top-0 right-0 px-1 py-0.5 bg-[#182028]/75 font-mono text-[9px] font-bold leading-none text-[#c6dcf2]">
+                  {el.z}
                 </span>
                 <span className="absolute bottom-0 right-0 px-1 py-0.5 bg-[#182028]/90 font-mono text-[11px] font-bold leading-none text-[#ffe066]">
                   {formatCount(ownedStock)}
