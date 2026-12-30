@@ -14,6 +14,7 @@ import {
   getElementMarketPrice,
   getElementMiningRatePerMin,
   getMaxPowerMW,
+  getObtainableElements,
   getPowerEfficiency,
   getRigAutoSellThreshold,
   getRigBoostCost,
@@ -25,7 +26,7 @@ import {
   getUsedPowerMW,
   isAcceleratorSite,
 } from '../engine/gameEngine';
-import type { GameState, OwnedRig, SectorId, SiteId, UpgradeId } from '../types/game';
+import type { GameState, OwnedRig, SectorId, SiteDef, SiteId, UpgradeId } from '../types/game';
 import { formatCash } from '../utils/format';
 import { CostPills } from './CostPills';
 import { BoltIcon, ElementVialIcon, SitePixelIcon, UpgradePixelIcon } from './PixelIcons';
@@ -80,6 +81,7 @@ export function WorksTab({
 }: WorksTabProps) {
   const [shopSection, setShopSection] = useState<'rigs' | 'utilities'>('rigs');
   const [shopFilter, setShopFilter] = useState<'all' | 'affordable' | SectorId>('all');
+  const [showLockedShopRigs, setShowLockedShopRigs] = useState<boolean>(false);
   const [fleetSectorFilter, setFleetSectorFilter] = useState<'all' | SectorId>('all');
   const [openConfigRigs, setOpenConfigRigs] = useState<Record<string, boolean>>({});
   const [shopSelectedTarget, setShopSelectedTarget] = useState<Partial<Record<SiteId, string>>>({});
@@ -122,6 +124,18 @@ export function WorksTab({
     });
   };
 
+  const obtainableSet = new Set(getObtainableElements(state));
+
+  const getMissingSourceElements = (siteId: SiteId): string[] => {
+    const ownedCount = getRigsBySite(state, siteId).length;
+    if (ownedCount > 0) return [];
+    const cost = getBuyRigCost(siteId, ownedCount);
+    if (!cost.elements) return [];
+    return Object.entries(cost.elements)
+      .filter(([sym, req]) => req > 0 && !obtainableSet.has(sym) && (state.inventory[sym] ?? 0) < req)
+      .map(([sym]) => sym);
+  };
+
   // Scroll directly to the exact rig in the full Shop list & pre-select the element
   useEffect(() => {
     if (!shopFocus || mode !== 'shop') return;
@@ -131,6 +145,19 @@ export function WorksTab({
       ...prev,
       [shopFocus.siteId]: shopFocus.symbol,
     }));
+
+    // If the target rig is in the collapsed Future Rigs section, auto-expand so it can scroll into view
+    const ownedForFocus = getRigsBySite(state, shopFocus.siteId).length;
+    if (ownedForFocus === 0) {
+      const focusCost = getBuyRigCost(shopFocus.siteId, 0);
+      const obt = new Set(getObtainableElements(state));
+      const needsUnownedRig = Object.entries(focusCost.elements ?? {}).some(
+        ([sym, req]) => req > 0 && !obt.has(sym) && (state.inventory[sym] ?? 0) < req
+      );
+      if (needsUnownedRig) {
+        setShowLockedShopRigs(true);
+      }
+    }
 
     let innerRaf = 0;
     const outerRaf = window.requestAnimationFrame(() => {
@@ -149,6 +176,7 @@ export function WorksTab({
       window.cancelAnimationFrame(innerRaf);
       window.clearTimeout(clearTimer);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shopFocus, mode, onClearShopFocus]);
 
   // Expand rig type if collapsed & scroll directly to the exact owned rig card
@@ -235,6 +263,17 @@ export function WorksTab({
     }
     return site.sector === shopFilter;
   });
+
+  const readyShopSites: SiteDef[] = [];
+  const lockedShopSites: { site: SiteDef; missingSymbols: string[] }[] = [];
+  for (const site of visibleShopSites) {
+    const missingSymbols = getMissingSourceElements(site.id);
+    if (missingSymbols.length === 0) {
+      readyShopSites.push(site);
+    } else {
+      lockedShopSites.push({ site, missingSymbols });
+    }
+  }
 
   return (
     <div className="space-y-3 pb-4">
@@ -1235,12 +1274,8 @@ export function WorksTab({
                 })}
               </div>
 
-              {visibleShopSites.length === 0 ? (
-                <div className="retro-box p-4 text-center text-base text-[#506070]">
-                  No rigs match this filter right now — gather more cash/elements or switch to ALL!
-                </div>
-              ) : (
-                visibleShopSites.map((site) => {
+              {(() => {
+                const renderShopRigCard = (site: SiteDef, missingSymbols?: string[]) => {
                   const ownedCount = getRigsBySite(state, site.id).length;
                   const atCap = ownedCount >= site.maxRigs;
                   const cost = getBuyRigCost(site.id, ownedCount);
@@ -1347,6 +1382,18 @@ export function WorksTab({
                         </div>
                       )}
 
+                      {missingSymbols && missingSymbols.length > 0 && (
+                        <div className="mt-2.5 px-2 py-1.5 bg-[#fff3cd] border-2 border-[#99610b] text-sm text-[#4a2f04] leading-snug">
+                          <strong>Missing source rig for:</strong>{' '}
+                          {missingSymbols
+                            .map((sym) => {
+                              const el = ELEMENT_BY_SYMBOL[sym];
+                              return el ? `${el.name} (${sym})` : sym;
+                            })
+                            .join(', ')}
+                        </div>
+                      )}
+
                       <div className="mt-2.5 pt-2 border-t-2 border-dashed border-[#9aa7b8]">
                         {atCap ? (
                           <div className="text-center font-pixel text-[9px] text-[#99610b] py-1">
@@ -1375,8 +1422,69 @@ export function WorksTab({
                       </div>
                     </div>
                   );
-                })
-              )}
+                };
+
+                if (visibleShopSites.length === 0) {
+                  return (
+                    <div className="retro-box p-4 text-center text-base text-[#506070]">
+                      No rigs match this filter right now — gather more cash/elements or switch to ALL!
+                    </div>
+                  );
+                }
+
+                return (
+                  <>
+                    {readyShopSites.length > 0 ? (
+                      readyShopSites.map((site) => renderShopRigCard(site))
+                    ) : (
+                      <div className="retro-box p-3 text-center text-base text-[#506070]">
+                        No rigs in this filter have all required source rigs owned yet — expand Future Rigs below to preview them.
+                      </div>
+                    )}
+
+                    {lockedShopSites.length > 0 && (
+                      <div className="space-y-3 pt-1">
+                        <div
+                          onClick={() => setShowLockedShopRigs((prev) => !prev)}
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setShowLockedShopRigs((prev) => !prev);
+                            }
+                          }}
+                          className="retro-box bg-[#e7e5d6] p-3 flex flex-wrap items-center justify-between gap-2 cursor-pointer"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-pixel text-[9px] sm:text-[10px] text-[#3a4654] leading-relaxed">
+                              🔒 FUTURE RIGS ({lockedShopSites.length})
+                            </div>
+                            <div className="text-sm text-[#506070] leading-snug">
+                              Requires elements from rigs you don&apos;t own yet
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setShowLockedShopRigs((prev) => !prev);
+                            }}
+                            className="retro-btn retro-btn-cream px-2.5 py-1.5 text-[8px] shrink-0"
+                          >
+                            {showLockedShopRigs ? 'HIDE ▲' : 'SHOW ▾'}
+                          </button>
+                        </div>
+
+                        {showLockedShopRigs &&
+                          lockedShopSites.map(({ site, missingSymbols }) =>
+                            renderShopRigCard(site, missingSymbols)
+                          )}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
             </>
           ) : (
             <div className="space-y-3">
