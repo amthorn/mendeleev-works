@@ -112,11 +112,14 @@ export interface OwnedRig {
   targetSymbol: string;
   progressSec: number;
   autoSell?: boolean;
+  autoSellThreshold?: number;
   lastYield: {
     symbol: string;
     amount: number;
     isNew?: boolean;
     discoveryBonus?: number;
+    storedAmount?: number;
+    soldAmount?: number;
     soldFor?: number;
   } | null;
 }

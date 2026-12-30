@@ -36,6 +36,7 @@ import {
   purchaseUpgrade,
   saveGameState,
   sellElement,
+  setRigAutoSellThreshold,
   setRigTargetElement,
   stepGame,
   toggleRigAutoSell,
@@ -210,17 +211,28 @@ export function App() {
         if (rig.autoSell) retroAudio.playCash();
         else retroAudio.playTap();
         const site = SITE_BY_ID[rig.siteId];
+        const threshold = Math.max(0, Math.floor(rig.autoSellThreshold ?? 0));
         pushToast({
           kind: rig.autoSell ? 'cash' : 'info',
           title: `${site.shortName} #${rig.rigNumber}: Auto-Sell ${rig.autoSell ? 'ON' : 'OFF'}`,
           subtitle: rig.autoSell
-            ? `Mined ${rig.targetSymbol} will sell immediately for live market cash.`
+            ? threshold > 0
+              ? `Will stockpile ${rig.targetSymbol} up to ${threshold}, then auto-sell surplus.`
+              : `Mined ${rig.targetSymbol} will sell immediately for live market cash.`
             : `Mined ${rig.targetSymbol} will be stored in your stockpile.`,
         });
       }
     },
     [pushToast]
   );
+
+  const handleSetRigAutoSellThreshold = useCallback((rigId: string, threshold: number) => {
+    const next = setRigAutoSellThreshold(stateRef.current, rigId, threshold);
+    if (!next) return;
+    stateRef.current = next;
+    setState(next);
+    saveGameState(next);
+  }, []);
 
   const handleLevelUpRig = useCallback(
     (rigId: string) => {
@@ -574,6 +586,7 @@ export function App() {
             onBoostRig={handleBoostRig}
             onSelectRigTarget={handleSelectRigTarget}
             onToggleRigAutoSell={handleToggleRigAutoSell}
+            onSetRigAutoSellThreshold={handleSetRigAutoSellThreshold}
             onLevelUpRig={handleLevelUpRig}
             onBuyRig={handleBuyRig}
             onBuyUpgrade={handleBuyUpgrade}
