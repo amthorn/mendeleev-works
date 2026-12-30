@@ -22,7 +22,7 @@ export const SITES: SiteDef[] = [
     maxLevel: 5,
     maxRigs: 10,
     defaultTarget: 'Cu',
-    baseBuyCost: { cash: 75 },
+    baseBuyCost: { cash: 75, elements: { Fe: 5, Cu: 4 } },
     accentColor: '#d97b29',
     tier: 1,
   },

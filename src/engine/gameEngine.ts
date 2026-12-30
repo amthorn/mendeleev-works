@@ -636,12 +636,26 @@ export const DEFAULT_NEW_RIG_AUTO_SELL = true;
 export const DEFAULT_NEW_RIG_AUTO_SELL_THRESHOLD = 100;
 
 export function createInitialState(now = Date.now()): GameState {
-  const starterRig: OwnedRig = {
+  const starterCuRig: OwnedRig = {
     id: 'rig_surface_quarry_1',
     siteId: 'surface_quarry',
     rigNumber: 1,
     level: 1,
     targetSymbol: 'Cu',
+    progressSec: 0,
+    autoSell: DEFAULT_NEW_RIG_AUTO_SELL,
+    autoSellThreshold: DEFAULT_NEW_RIG_AUTO_SELL_THRESHOLD,
+    moduleId: null,
+    modules: [null],
+    lastYield: null,
+  };
+
+  const starterFeRig: OwnedRig = {
+    id: 'rig_surface_quarry_2',
+    siteId: 'surface_quarry',
+    rigNumber: 2,
+    level: 1,
+    targetSymbol: 'Fe',
     progressSec: 0,
     autoSell: DEFAULT_NEW_RIG_AUTO_SELL,
     autoSellThreshold: DEFAULT_NEW_RIG_AUTO_SELL_THRESHOLD,
@@ -658,7 +672,7 @@ export function createInitialState(now = Date.now()): GameState {
     landmarks: [],
     discovered: [],
     completionCelebrated: false,
-    rigs: [starterRig],
+    rigs: [starterCuRig, starterFeRig],
     upgrades: {
       generators: 0,
       geothermal_plants: 0,
