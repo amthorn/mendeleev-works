@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mendeleev-works-v40';
+const CACHE_NAME = 'mendeleev-works-v41';
 const APP_SHELL = [
   '/',
   '/index.html',
