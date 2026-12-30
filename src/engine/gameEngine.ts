@@ -10,6 +10,7 @@ import {
 } from '../data/gameConfig';
 import type {
   ElementDef,
+  ElementHistoryPoint,
   GameState,
   MarketEntry,
   MunicipalContract,
@@ -22,6 +23,7 @@ import type {
 
 export const SAVE_STORAGE_KEY = 'mendeleev_municipal_works_v1';
 export const MARKET_TICK_MS = 15_000;
+export const MAX_HISTORY_POINTS = 48;
 export const OFFLINE_SUMMARY_THRESHOLD_SEC = 180; // Show summary modal after 3+ minutes inactive
 const SAVE_VERSION = 3;
 
@@ -161,6 +163,57 @@ export function getElementMarketPrice(state: GameState, symbol: string): number 
   if (!el) return 1;
   const mult = state.market[symbol]?.multiplier ?? 1;
   return Math.max(1, Math.round(el.baseValue * mult * getCashYieldMultiplier(state)));
+}
+
+/**
+ * Total live mining rate (units/min) for an element across all owned rigs currently targeting it.
+ */
+export function getCombinedMiningRatePerMin(state: GameState, symbol: string): number {
+  let total = 0;
+  for (const rig of state.rigs) {
+    if (rig.targetSymbol !== symbol) continue;
+    if (isAcceleratorSite(rig.siteId) && state.acceleratorOverheated) continue;
+    total += getElementMiningRatePerMin(state, rig.siteId, rig.level, symbol);
+  }
+  return total;
+}
+
+export function recordElementHistorySnapshot(
+  state: GameState,
+  now: number,
+  onlyMissing = false
+): Record<string, ElementHistoryPoint[]> {
+  const tracked = new Set<string>(state.discovered);
+  for (const rig of state.rigs) {
+    tracked.add(rig.targetSymbol);
+  }
+  for (const sym of Object.keys(state.elementHistory ?? {})) {
+    if (ELEMENT_BY_SYMBOL[sym]) tracked.add(sym);
+  }
+
+  let changed = false;
+  const next: Record<string, ElementHistoryPoint[]> = { ...(state.elementHistory ?? {}) };
+
+  for (const sym of tracked) {
+    const prev = next[sym] ?? [];
+    if (onlyMissing && prev.length > 0) continue;
+
+    const point: ElementHistoryPoint = {
+      t: now,
+      price: getElementMarketPrice(state, sym),
+      rate: Number(getCombinedMiningRatePerMin(state, sym).toFixed(2)),
+      stock: state.inventory[sym] ?? 0,
+    };
+
+    const updated =
+      prev.length >= MAX_HISTORY_POINTS
+        ? [...prev.slice(prev.length - MAX_HISTORY_POINTS + 1), point]
+        : [...prev, point];
+    next[sym] = updated;
+    changed = true;
+  }
+
+  return changed ? next : state.elementHistory;
 }
 
 export function canAffordCost(state: GameState, cost: ResourceCost): boolean {
@@ -326,6 +379,7 @@ export function createInitialState(now = Date.now()): GameState {
     },
     market: createInitialMarket(),
     marketNextTickAt: now + MARKET_TICK_MS,
+    elementHistory: {},
     contracts: [],
     acceleratorHeat: 0,
     acceleratorOverheated: false,
@@ -379,6 +433,8 @@ export function createInitialState(now = Date.now()): GameState {
       reputationReward: 14,
     },
   ];
+
+  base.elementHistory = recordElementHistorySnapshot(base, now, false);
 
   return base;
 }
@@ -568,14 +624,16 @@ export function stepGame(state: GameState, deltaSec: number, now = Date.now()): 
 
   let nextMarket = state.market;
   let nextMarketTickAt = state.marketNextTickAt;
+  let marketTicked = false;
   if (now >= state.marketNextTickAt) {
     nextMarket = tickMarket(state.market);
     nextMarketTickAt = now + MARKET_TICK_MS;
+    marketTicked = true;
   }
 
   const totalCashGain = discoveryBonusEarned + autoSoldCash;
 
-  const nextState: GameState = {
+  const provisionalState: GameState = {
     ...state,
     cash: state.cash + totalCashGain,
     inventory: nextInv,
@@ -594,6 +652,12 @@ export function stepGame(state: GameState, deltaSec: number, now = Date.now()): 
     },
     lastTickAt: now,
   };
+
+  const nextHistory = recordElementHistorySnapshot(provisionalState, now, !marketTicked);
+  const nextState: GameState =
+    nextHistory === provisionalState.elementHistory
+      ? provisionalState
+      : { ...provisionalState, elementHistory: nextHistory };
 
   return { nextState, newDiscoveries, discoveryBonusEarned, autoSoldCash, harvestedRigIds };
 }
@@ -1133,7 +1197,7 @@ export function calculateOfflineProgress(
   const shouldShowSummary =
     rawElapsedSec >= OFFLINE_SUMMARY_THRESHOLD_SEC && (totalItems > 0 || totalCashGain > 0);
 
-  const nextState: GameState = {
+  const provisionalNext: GameState = {
     ...state,
     cash: state.cash + totalCashGain,
     inventory: nextInv,
@@ -1156,6 +1220,12 @@ export function calculateOfflineProgress(
           }
         : state.stats.lastOfflineSummary,
     },
+  };
+
+  const shouldAppendOfflinePoint = marketTicks > 0 || totalItems > 0;
+  const nextState: GameState = {
+    ...provisionalNext,
+    elementHistory: recordElementHistorySnapshot(provisionalNext, now, !shouldAppendOfflinePoint),
   };
 
   if (totalItems === 0 && totalCashGain === 0) {
@@ -1295,7 +1365,44 @@ export function parseAndValidateSave(raw: string): GameState | null {
       ...((parsed.market as Record<string, MarketEntry>) ?? {}),
     };
 
-    return {
+    const validHistory: Record<string, ElementHistoryPoint[]> = {};
+    if (parsed.elementHistory && typeof parsed.elementHistory === 'object') {
+      for (const [sym, arr] of Object.entries(
+        parsed.elementHistory as Record<string, unknown>
+      )) {
+        if (!ELEMENT_BY_SYMBOL[sym] || !Array.isArray(arr)) continue;
+        const pts: ElementHistoryPoint[] = [];
+        for (const rawPt of arr) {
+          if (!rawPt || typeof rawPt !== 'object') continue;
+          const p = rawPt as Partial<ElementHistoryPoint>;
+          if (
+            typeof p.t === 'number' &&
+            Number.isFinite(p.t) &&
+            typeof p.price === 'number' &&
+            Number.isFinite(p.price) &&
+            typeof p.rate === 'number' &&
+            Number.isFinite(p.rate) &&
+            typeof p.stock === 'number' &&
+            Number.isFinite(p.stock)
+          ) {
+            pts.push({
+              t: p.t,
+              price: Math.max(0, p.price),
+              rate: Math.max(0, Number(p.rate.toFixed(2))),
+              stock: Math.max(0, Math.floor(p.stock)),
+            });
+          }
+        }
+        if (pts.length > 0) {
+          validHistory[sym] =
+            pts.length > MAX_HISTORY_POINTS
+              ? pts.slice(pts.length - MAX_HISTORY_POINTS)
+              : pts;
+        }
+      }
+    }
+
+    const hydrated: GameState = {
       ...fresh,
       version: SAVE_VERSION,
       cash: Math.max(0, Math.floor(parsed.cash)),
@@ -1308,6 +1415,7 @@ export function parseAndValidateSave(raw: string): GameState | null {
         typeof parsed.marketNextTickAt === 'number'
           ? parsed.marketNextTickAt
           : Date.now() + MARKET_TICK_MS,
+      elementHistory: validHistory,
       contracts:
         Array.isArray(parsed.contracts) && parsed.contracts.length > 0
           ? (parsed.contracts as MunicipalContract[]).slice(0, 3)
@@ -1323,6 +1431,11 @@ export function parseAndValidateSave(raw: string): GameState | null {
       },
       lastTickAt:
         typeof parsed.lastTickAt === 'number' ? parsed.lastTickAt : Date.now(),
+    };
+
+    return {
+      ...hydrated,
+      elementHistory: recordElementHistorySnapshot(hydrated, hydrated.lastTickAt, true),
     };
   } catch {
     return null;
