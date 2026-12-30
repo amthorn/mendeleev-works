@@ -1,13 +1,31 @@
+import { ELEMENT_BY_SYMBOL, TOTAL_ELEMENTS } from '../data/elements';
+import { COMPOUND_BY_ID, LANDMARK_BY_ID } from '../data/foundryConfig';
+import { SITE_BY_ID, UPGRADE_BY_ID } from '../data/gameConfig';
 import {
   getAcceleratorCoolingPerSec,
   getAcceleratorHeatGenPerSec,
   getMaxPowerMW,
+  getRigLevelHeatFactor,
+  getRigLevelPowerFactor,
   getUsedPowerMW,
+  isAcceleratorSite,
 } from '../engine/gameEngine';
-import type { GameState } from '../types/game';
+import type { CompoundId, GameState, LandmarkId, SiteId, UpgradeId } from '../types/game';
+import { formatCash, formatCount, formatDuration } from './format';
 
 export type LogSeverity = 'DEBUG' | 'INFO' | 'WARNING' | 'ERROR';
 export type LogType = 'user_action' | 'debug' | 'error' | 'lifecycle';
+
+export type PlayerHistoryCategory = 'rigs' | 'town' | 'market' | 'discovery' | 'system';
+
+export interface PlayerHistoryEntry {
+  id: string;
+  ts: string;
+  category: PlayerHistoryCategory;
+  event: string;
+  title: string;
+  detail?: string;
+}
 
 export interface GameSnapshot {
   discovered: number;
@@ -38,6 +56,8 @@ interface QueuedTelemetryEvent {
 }
 
 const CLIENT_ID_STORAGE_KEY = 'mendeleev_client_id_v1';
+const PLAYER_HISTORY_STORAGE_KEY = 'mendeleev_player_history_v1';
+const MAX_PLAYER_HISTORY_ENTRIES = 150;
 const TELEMETRY_ENDPOINT = '/api/telemetry';
 const FLUSH_INTERVAL_MS = 4000;
 const FLUSH_BATCH_THRESHOLD = 12;
@@ -63,6 +83,312 @@ function getOrCreateClientId(): string {
     return fresh;
   } catch {
     return randomId('c');
+  }
+}
+
+function loadPlayerHistory(): PlayerHistoryEntry[] {
+  try {
+    const raw = localStorage.getItem(PLAYER_HISTORY_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is PlayerHistoryEntry =>
+          item &&
+          typeof item === 'object' &&
+          typeof item.id === 'string' &&
+          typeof item.ts === 'string' &&
+          typeof item.category === 'string' &&
+          typeof item.event === 'string' &&
+          typeof item.title === 'string'
+      )
+      .slice(0, MAX_PLAYER_HISTORY_ENTRIES);
+  } catch {
+    return [];
+  }
+}
+
+function savePlayerHistory(entries: PlayerHistoryEntry[]): void {
+  try {
+    localStorage.setItem(
+      PLAYER_HISTORY_STORAGE_KEY,
+      JSON.stringify(entries.slice(0, MAX_PLAYER_HISTORY_ENTRIES))
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function getSiteLabel(siteId: unknown): string {
+  if (typeof siteId === 'string' && siteId in SITE_BY_ID) {
+    return SITE_BY_ID[siteId as SiteId].shortName;
+  }
+  return 'Rig';
+}
+
+function getElementLabel(symbol: unknown): string {
+  if (typeof symbol === 'string' && symbol in ELEMENT_BY_SYMBOL) {
+    const el = ELEMENT_BY_SYMBOL[symbol];
+    return `${el.symbol} (${el.name})`;
+  }
+  return typeof symbol === 'string' ? symbol : 'Element';
+}
+
+function formatPlayerHistoryEntry(
+  event: string,
+  details?: Record<string, unknown>
+): Omit<PlayerHistoryEntry, 'id' | 'ts' | 'event'> | null {
+  const d = details ?? {};
+  switch (event) {
+    case 'buy_rig': {
+      const siteLabel = getSiteLabel(d.siteId);
+      const rigNum = typeof d.rigNumber === 'number' ? ` #${d.rigNumber}` : '';
+      return {
+        category: 'rigs',
+        title: `Commissioned ${siteLabel}${rigNum}`,
+        detail: `Mining target: ${getElementLabel(d.targetSymbol)}`,
+      };
+    }
+    case 'level_up_rig': {
+      const siteId = typeof d.siteId === 'string' ? (d.siteId as SiteId) : null;
+      const siteLabel = getSiteLabel(d.siteId);
+      const rigNum = typeof d.rigNumber === 'number' ? ` #${d.rigNumber}` : '';
+      const newLevel = typeof d.newLevel === 'number' ? d.newLevel : 2;
+      const mwCut = Math.round((1 - getRigLevelPowerFactor(newLevel)) * 100);
+      const parts = [`-${mwCut}% Base MW`];
+      if (siteId && isAcceleratorSite(siteId)) {
+        const heatCut = Math.round((1 - getRigLevelHeatFactor(newLevel)) * 100);
+        parts.push(`-${heatCut}% Heat`);
+      }
+      if (newLevel === 3 || newLevel === 5) {
+        const slots = typeof d.moduleSlots === 'number' ? d.moduleSlots : newLevel === 5 ? 3 : 2;
+        parts.push(`Unlocked Foundry Slot #${slots}`);
+      }
+      return {
+        category: 'rigs',
+        title: `Upgraded ${siteLabel}${rigNum} → Lv.${newLevel}`,
+        detail: parts.join(' • '),
+      };
+    }
+    case 'boost_rig': {
+      const siteLabel = getSiteLabel(d.siteId);
+      const sym = typeof d.targetSymbol === 'string' ? d.targetSymbol : '';
+      const costPaid = typeof d.costPaid === 'number' ? d.costPaid : 0;
+      const harvested = Boolean(d.harvested);
+      const parts: string[] = [];
+      if (sym) parts.push(`Mining ${sym}`);
+      if (costPaid > 0) parts.push(`Paid ${formatCash(costPaid)}`);
+      if (harvested) parts.push('Harvested!');
+      return {
+        category: 'rigs',
+        title: `Boosted ${siteLabel}`,
+        detail: parts.join(' • ') || undefined,
+      };
+    }
+    case 'vent_accelerator_heat': {
+      const siteLabel = getSiteLabel(d.siteId);
+      const costPaid = typeof d.costPaid === 'number' ? d.costPaid : 0;
+      return {
+        category: 'rigs',
+        title: `Vented Cyclotron Core Heat`,
+        detail: costPaid > 0 ? `${siteLabel} • Paid ${formatCash(costPaid)}` : siteLabel,
+      };
+    }
+    case 'select_rig_target': {
+      const siteLabel = getSiteLabel(d.siteId);
+      const rigNum = typeof d.rigNumber === 'number' ? ` #${d.rigNumber}` : '';
+      const toSym = typeof d.to === 'string' ? d.to : '';
+      const fromSym = typeof d.from === 'string' ? d.from : '';
+      const toName = toSym && ELEMENT_BY_SYMBOL[toSym] ? ELEMENT_BY_SYMBOL[toSym].name : toSym;
+      return {
+        category: 'rigs',
+        title: `Retargeted ${siteLabel}${rigNum} → ${toSym}`,
+        detail: fromSym ? `Switched from ${fromSym} to ${toName}` : `Locked onto ${toName}`,
+      };
+    }
+    case 'toggle_rig_auto_sell': {
+      const siteLabel = getSiteLabel(d.siteId);
+      const rigNum = typeof d.rigNumber === 'number' ? ` #${d.rigNumber}` : '';
+      const autoSell = Boolean(d.autoSell);
+      const sym = typeof d.targetSymbol === 'string' ? d.targetSymbol : 'elements';
+      const threshold = typeof d.threshold === 'number' ? d.threshold : 0;
+      return {
+        category: 'rigs',
+        title: `${siteLabel}${rigNum} Auto-Sell ${autoSell ? 'ON' : 'OFF'}`,
+        detail: autoSell
+          ? threshold > 0
+            ? `Keep ${formatCount(threshold)} ${sym}, auto-sell surplus`
+            : `Auto-sell mined ${sym} immediately`
+          : `Stockpiling mined ${sym}`,
+      };
+    }
+    case 'set_rig_auto_sell_threshold': {
+      const siteLabel = getSiteLabel(d.siteId);
+      const rigNum = typeof d.rigNumber === 'number' ? ` #${d.rigNumber}` : '';
+      const sym = typeof d.targetSymbol === 'string' ? d.targetSymbol : '';
+      const threshold = typeof d.threshold === 'number' ? d.threshold : 0;
+      return {
+        category: 'rigs',
+        title: `Set ${siteLabel}${rigNum} Reserve → ${formatCount(threshold)}`,
+        detail: sym ? `Auto-sell ${sym} above ${formatCount(threshold)} stockpile` : undefined,
+      };
+    }
+    case 'equip_rig_module': {
+      const siteLabel = getSiteLabel(d.siteId);
+      const rigNum = typeof d.rigNumber === 'number' ? ` #${d.rigNumber}` : '';
+      const slotNum = typeof d.slotIndex === 'number' ? d.slotIndex + 1 : 1;
+      const compoundName =
+        typeof d.moduleId === 'string' && d.moduleId in COMPOUND_BY_ID
+          ? COMPOUND_BY_ID[d.moduleId as CompoundId].name
+          : 'Module';
+      return {
+        category: 'rigs',
+        title: `Equipped ${compoundName}`,
+        detail: `${siteLabel}${rigNum} • Foundry Slot #${slotNum}`,
+      };
+    }
+    case 'unequip_rig_module': {
+      const siteLabel = getSiteLabel(d.siteId);
+      const rigNum = typeof d.rigNumber === 'number' ? ` #${d.rigNumber}` : '';
+      const slotNum = typeof d.slotIndex === 'number' ? d.slotIndex + 1 : 1;
+      return {
+        category: 'rigs',
+        title: `Unequipped Foundry Slot #${slotNum}`,
+        detail: `${siteLabel}${rigNum} • Returned to Foundry stock`,
+      };
+    }
+    case 'buy_upgrade': {
+      const upgradeId = typeof d.upgradeId === 'string' ? (d.upgradeId as UpgradeId) : null;
+      const def = upgradeId && upgradeId in UPGRADE_BY_ID ? UPGRADE_BY_ID[upgradeId] : null;
+      const newLevel = typeof d.newLevel === 'number' ? d.newLevel : 1;
+      return {
+        category: 'rigs',
+        title: `Upgraded ${def ? def.name : 'Grid Utility'} → Lv.${newLevel}`,
+        detail: def ? def.effectSummary(newLevel) : 'Grid & Utility upgrade',
+      };
+    }
+    case 'craft_compound': {
+      const compoundId = typeof d.compoundId === 'string' ? (d.compoundId as CompoundId) : null;
+      const def = compoundId && compoundId in COMPOUND_BY_ID ? COMPOUND_BY_ID[compoundId] : null;
+      const qty = typeof d.qty === 'number' ? d.qty : 1;
+      return {
+        category: 'town',
+        title: `Crafted ${formatCount(qty)}× ${def ? def.name : 'Compound'}`,
+        detail: def ? def.moduleEffect.summary : 'Elemental Foundry',
+      };
+    }
+    case 'build_landmark': {
+      const landmarkId = typeof d.landmarkId === 'string' ? (d.landmarkId as LandmarkId) : null;
+      const def = landmarkId && landmarkId in LANDMARK_BY_ID ? LANDMARK_BY_ID[landmarkId] : null;
+      const repEarned = typeof d.repEarned === 'number' ? d.repEarned : 0;
+      const totalBuilt = typeof d.totalBuilt === 'number' ? d.totalBuilt : 0;
+      return {
+        category: 'town',
+        title: `Built Landmark: ${def ? def.name : 'Civic Monument'}`,
+        detail: `${def ? `${def.perkLabel} • ` : ''}+${repEarned} Rep (${totalBuilt}/8)`,
+      };
+    }
+    case 'sell_element': {
+      const qty = typeof d.qty === 'number' ? d.qty : 1;
+      const earned = typeof d.earned === 'number' ? d.earned : 0;
+      return {
+        category: 'market',
+        title: `Sold ${formatCount(qty)} ${getElementLabel(d.symbol)}`,
+        detail: `Earned ${formatCash(earned)}`,
+      };
+    }
+    case 'sell_compound': {
+      const compoundId = typeof d.compoundId === 'string' ? (d.compoundId as CompoundId) : null;
+      const def = compoundId && compoundId in COMPOUND_BY_ID ? COMPOUND_BY_ID[compoundId] : null;
+      const qty = typeof d.qty === 'number' ? d.qty : 1;
+      const earned = typeof d.earned === 'number' ? d.earned : 0;
+      return {
+        category: 'market',
+        title: `Sold ${formatCount(qty)}× ${def ? def.name : 'Compound'}`,
+        detail: `Earned ${formatCash(earned)}`,
+      };
+    }
+    case 'complete_contract': {
+      const title = typeof d.title === 'string' ? d.title : 'Municipal Contract';
+      const cashEarned = typeof d.cashEarned === 'number' ? d.cashEarned : 0;
+      const repEarned = typeof d.repEarned === 'number' ? d.repEarned : 0;
+      return {
+        category: 'market',
+        title: `Delivered "${title}"`,
+        detail: `+${formatCash(cashEarned)} • +${repEarned} Rep`,
+      };
+    }
+    case 'element_discovered': {
+      const symbols = Array.isArray(d.symbols)
+        ? d.symbols.filter((s): s is string => typeof s === 'string')
+        : [];
+      const totalDiscovered = typeof d.totalDiscovered === 'number' ? d.totalDiscovered : 0;
+      const bonusCash = typeof d.bonusCash === 'number' ? d.bonusCash : 0;
+      const bonusPart = bonusCash > 0 ? `+${formatCash(bonusCash)} Bonus • ` : '';
+      if (symbols.length === 1 && ELEMENT_BY_SYMBOL[symbols[0]]) {
+        const el = ELEMENT_BY_SYMBOL[symbols[0]];
+        return {
+          category: 'discovery',
+          title: `Discovered #${String(el.z).padStart(3, '0')} ${el.symbol} — ${el.name}`,
+          detail: `${bonusPart}${totalDiscovered}/${TOTAL_ELEMENTS} Periodic Table`,
+        };
+      }
+      const preview = symbols.slice(0, 4).join(', ');
+      const extra = symbols.length > 4 ? ` +${symbols.length - 4} more` : '';
+      return {
+        category: 'discovery',
+        title: `Discovered ${symbols.length || 1} Elements (${preview}${extra})`,
+        detail: `${bonusPart}${totalDiscovered}/${TOTAL_ELEMENTS} Periodic Table`,
+      };
+    }
+    case 'all_elements_completed': {
+      return {
+        category: 'discovery',
+        title: `Completed All ${TOTAL_ELEMENTS}/${TOTAL_ELEMENTS} Elements!`,
+        detail: 'Full Municipal Periodic Table Charter achieved',
+      };
+    }
+    case 'offline_catchup': {
+      const elapsedSec = typeof d.elapsedSec === 'number' ? d.elapsedSec : 0;
+      const totalItems = typeof d.totalItems === 'number' ? d.totalItems : 0;
+      const totalCashEarned = typeof d.totalCashEarned === 'number' ? d.totalCashEarned : 0;
+      if (elapsedSec < 60 || (totalItems <= 0 && totalCashEarned <= 0)) {
+        return null;
+      }
+      const cashPart = totalCashEarned > 0 ? ` • +${formatCash(totalCashEarned)}` : '';
+      return {
+        category: 'system',
+        title: `Offline Shift (${formatDuration(elapsedSec)})`,
+        detail: `Mined ${formatCount(totalItems)} elements${cashPart}`,
+      };
+    }
+    case 'save_import': {
+      const discovered = typeof d.discovered === 'number' ? d.discovered : 0;
+      const rigs = typeof d.rigs === 'number' ? d.rigs : 0;
+      return {
+        category: 'system',
+        title: 'Imported Save Archive',
+        detail: `${discovered}/${TOTAL_ELEMENTS} elements • ${rigs} active rigs`,
+      };
+    }
+    case 'save_export': {
+      const bytes = typeof d.bytes === 'number' ? d.bytes : 0;
+      return {
+        category: 'system',
+        title: 'Exported Save Archive',
+        detail: bytes > 0 ? `${formatCount(bytes)} bytes copied` : undefined,
+      };
+    }
+    case 'save_reset': {
+      return {
+        category: 'system',
+        title: 'Started Fresh Municipal Charter',
+        detail: 'Previous save data cleared',
+      };
+    }
+    default:
+      return null;
   }
 }
 
@@ -92,6 +418,8 @@ class TelemetryClient {
   private readonly clientId: string = getOrCreateClientId();
   private readonly sessionId: string = randomId('s');
   private queue: QueuedTelemetryEvent[] = [];
+  private history: PlayerHistoryEntry[] = loadPlayerHistory();
+  private historyListeners = new Set<(entries: PlayerHistoryEntry[]) => void>();
   private flushTimer: number | null = null;
   private flushing = false;
   private initialized = false;
@@ -260,11 +588,72 @@ class TelemetryClient {
     }
   }
 
+  private notifyHistoryListeners(): void {
+    const snapshot = this.history.slice();
+    for (const listener of this.historyListeners) {
+      try {
+        listener(snapshot);
+      } catch {
+        // Ignore subscriber errors
+      }
+    }
+  }
+
+  private recordHistory(event: string, details?: Record<string, unknown>): void {
+    const formatted = formatPlayerHistoryEntry(event, details);
+    if (!formatted) return;
+
+    const nowIso = new Date().toISOString();
+    const newest = this.history[0];
+    // Coalesce rapid threshold adjustments on the same rig within 5 seconds
+    if (
+      event === 'set_rig_auto_sell_threshold' &&
+      newest &&
+      newest.event === 'set_rig_auto_sell_threshold' &&
+      Date.now() - new Date(newest.ts).getTime() < 5000 &&
+      newest.title.split('→')[0] === formatted.title.split('→')[0]
+    ) {
+      this.history = [
+        { ...newest, ts: nowIso, title: formatted.title, detail: formatted.detail },
+        ...this.history.slice(1),
+      ];
+    } else {
+      const entry: PlayerHistoryEntry = {
+        id: randomId('h'),
+        ts: nowIso,
+        event,
+        ...formatted,
+      };
+      this.history = [entry, ...this.history].slice(0, MAX_PLAYER_HISTORY_ENTRIES);
+    }
+
+    savePlayerHistory(this.history);
+    this.notifyHistoryListeners();
+  }
+
+  public getPlayerHistory(): PlayerHistoryEntry[] {
+    return this.history.slice();
+  }
+
+  public clearPlayerHistory(): void {
+    this.history = [];
+    savePlayerHistory(this.history);
+    this.notifyHistoryListeners();
+  }
+
+  public subscribePlayerHistory(listener: (entries: PlayerHistoryEntry[]) => void): () => void {
+    this.historyListeners.add(listener);
+    return () => {
+      this.historyListeners.delete(listener);
+    };
+  }
+
   public logUserAction(
     event: string,
     details?: Record<string, unknown>,
     state?: GameState
   ) {
+    this.recordHistory(event, details);
     const summaryPart = details
       ? Object.entries(details)
           .slice(0, 3)
@@ -302,6 +691,9 @@ class TelemetryClient {
     details?: Record<string, unknown>,
     state?: GameState
   ) {
+    if (event === 'offline_catchup') {
+      this.recordHistory(event, details);
+    }
     this.enqueue({
       severity: 'INFO',
       logType: 'lifecycle',

@@ -1,9 +1,73 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { TOTAL_ELEMENTS } from '../data/elements';
 import { getRankForReputation } from '../data/gameConfig';
 import type { GameState } from '../types/game';
 import { formatCash, formatCount, formatDuration } from '../utils/format';
-import { telemetry } from '../utils/telemetry';
+import {
+  telemetry,
+  type PlayerHistoryCategory,
+  type PlayerHistoryEntry,
+} from '../utils/telemetry';
+
+type HistoryFilter = 'all' | PlayerHistoryCategory;
+
+const HISTORY_FILTERS: { id: HistoryFilter; label: string }[] = [
+  { id: 'all', label: 'ALL' },
+  { id: 'rigs', label: 'RIGS' },
+  { id: 'town', label: 'TOWN' },
+  { id: 'market', label: 'MKT' },
+  { id: 'discovery', label: 'NEW!' },
+  { id: 'system', label: 'SYS' },
+];
+
+const CATEGORY_BADGE: Record<
+  PlayerHistoryCategory,
+  { label: string; className: string }
+> = {
+  rigs: {
+    label: 'RIG',
+    className: 'bg-[#1f4f85] border-[#66a8f0] text-[#dceeff]',
+  },
+  town: {
+    label: 'TOWN',
+    className: 'bg-[#4f3287] border-[#a585f0] text-[#ece2ff]',
+  },
+  market: {
+    label: 'MKT',
+    className: 'bg-[#7d5210] border-[#f2be49] text-[#fff0c2]',
+  },
+  discovery: {
+    label: 'NEW!',
+    className: 'bg-[#166630] border-[#4ce07a] text-[#d6ffe2]',
+  },
+  system: {
+    label: 'SYS',
+    className: 'bg-[#364759] border-[#8aa0b8] text-[#dce7f2]',
+  },
+};
+
+function formatHistoryTimestamp(iso: string): string {
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return '';
+  const now = new Date();
+  const isSameDay =
+    dt.getFullYear() === now.getFullYear() &&
+    dt.getMonth() === now.getMonth() &&
+    dt.getDate() === now.getDate();
+  if (isSameDay) {
+    return dt.toLocaleTimeString(undefined, {
+      hour: 'numeric',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+  }
+  return dt.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
 
 interface MenuTabProps {
   state: GameState;
@@ -28,6 +92,23 @@ export function MenuTab({
   const [importText, setImportText] = useState<string>('');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [history, setHistory] = useState<PlayerHistoryEntry[]>(() =>
+    telemetry.getPlayerHistory()
+  );
+  const [historyFilter, setHistoryFilter] = useState<HistoryFilter>('all');
+  const [confirmClearLog, setConfirmClearLog] = useState(false);
+
+  useEffect(() => {
+    setHistory(telemetry.getPlayerHistory());
+    return telemetry.subscribePlayerHistory((entries) => {
+      setHistory(entries);
+    });
+  }, []);
+
+  const filteredHistory = useMemo(() => {
+    if (historyFilter === 'all') return history;
+    return history.filter((entry) => entry.category === historyFilter);
+  }, [history, historyFilter]);
 
   const rank = getRankForReputation(state.stats.reputation);
   const formattedDeployTime = (() => {
@@ -181,6 +262,119 @@ export function MenuTab({
               Your rigs keep mining at full active speed whenever the app is inactive. Returns
               after 3+ minutes show an Offline Shift Report!
             </div>
+          )}
+        </div>
+      </div>
+
+      {/* Player Action History Log */}
+      <div className="retro-box p-3 space-y-2.5">
+        <div className="border-b-2 border-[#182028] pb-2 flex items-center justify-between gap-2">
+          <div>
+            <h2 className="font-pixel text-[10px] sm:text-[11px] text-[#182028]">
+              PLAYER ACTION LOG
+            </h2>
+            <div className="text-sm text-[#506070]">
+              Recent builds, upgrades, sales, crafts &amp; discoveries
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span className="px-2 py-0.5 bg-[#e7e5d6] border-2 border-[#586a7c] font-pixel text-[7px] text-[#182028]">
+              {history.length}/150
+            </span>
+            {history.length > 0 &&
+              (!confirmClearLog ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearLog(true)}
+                  className="retro-btn retro-btn-cream px-2 py-1 text-[7px]"
+                >
+                  CLEAR
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    telemetry.clearPlayerHistory();
+                    setConfirmClearLog(false);
+                  }}
+                  onBlur={() => setConfirmClearLog(false)}
+                  className="retro-btn retro-btn-red px-2 py-1 text-[7px]"
+                >
+                  CONFIRM
+                </button>
+              ))}
+          </div>
+        </div>
+
+        {/* Category Filter Tabs */}
+        <div className="flex flex-wrap gap-1.5">
+          {HISTORY_FILTERS.map((f) => {
+            const active = historyFilter === f.id;
+            const count =
+              f.id === 'all'
+                ? history.length
+                : history.filter((entry) => entry.category === f.id).length;
+            return (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => {
+                  setHistoryFilter(f.id);
+                  setConfirmClearLog(false);
+                }}
+                className={`px-2 py-1 border-2 font-pixel text-[7px] transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[#2968b8] border-[#182028] text-[#ffffff] shadow-[inset_0_1px_0_rgba(255,255,255,0.3)]'
+                    : 'bg-[#e7e5d6] border-[#586a7c] text-[#2c3a47] hover:bg-[#dce2e8]'
+                }`}
+              >
+                {f.label} ({count})
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Scrollable Action Feed */}
+        <div className="retro-screen max-h-72 overflow-y-auto divide-y divide-[#25364a]">
+          {filteredHistory.length === 0 ? (
+            <div className="p-4 text-center space-y-1">
+              <div className="font-pixel text-[8px] text-[#ffe066]">
+                {history.length === 0 ? 'NO ACTIONS RECORDED YET' : 'NO MATCHING ACTIONS'}
+              </div>
+              <div className="text-sm text-[#9bb4cc]">
+                {history.length === 0
+                  ? 'Buy or upgrade rigs, sell elements, craft alloys, build landmarks, or discover new elements to populate your municipal log.'
+                  : 'Try switching to ALL or another category filter above.'}
+              </div>
+            </div>
+          ) : (
+            filteredHistory.map((entry) => {
+              const badge = CATEGORY_BADGE[entry.category] ?? CATEGORY_BADGE.system;
+              return (
+                <div key={entry.id} className="px-2.5 py-2 flex items-start gap-2">
+                  <span
+                    className={`mt-0.5 shrink-0 px-1.5 py-0.5 border font-pixel text-[6px] leading-none ${badge.className}`}
+                  >
+                    {badge.label}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <div className="text-base font-bold text-[#f4f6f0] leading-tight break-words">
+                        {entry.title}
+                      </div>
+                      <div className="shrink-0 text-xs text-[#88a3bd] font-mono">
+                        {formatHistoryTimestamp(entry.ts)}
+                      </div>
+                    </div>
+                    {entry.detail && (
+                      <div className="text-sm text-[#a6bed4] leading-snug break-words">
+                        {entry.detail}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })
           )}
         </div>
       </div>

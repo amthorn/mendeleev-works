@@ -117,14 +117,28 @@ export function App() {
   // Initialize Cloud Logging telemetry client, session_start log, and 60s progression heartbeat
   useEffect(() => {
     const cleanup = telemetry.init(() => stateRef.current);
+    const initialOffline = initialLoadRef.current?.offlineReport;
     telemetry.logLifecycle(
       'session_start',
       {
-        hadOfflineReport: Boolean(initialLoadRef.current?.offlineReport),
-        offlineElapsedSec: initialLoadRef.current?.offlineReport?.elapsedSec ?? 0,
+        hadOfflineReport: Boolean(initialOffline),
+        offlineElapsedSec: initialOffline?.elapsedSec ?? 0,
       },
       stateRef.current
     );
+    if (initialOffline) {
+      telemetry.logLifecycle(
+        'offline_catchup',
+        {
+          elapsedSec: initialOffline.elapsedSec,
+          totalItems: initialOffline.totalItems,
+          totalCashEarned: initialOffline.totalCashEarned,
+          newDiscoveries: initialOffline.newDiscoveries,
+          shouldShowSummary: initialOffline.shouldShowSummary,
+        },
+        stateRef.current
+      );
+    }
 
     const heartbeat = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
@@ -625,6 +639,7 @@ export function App() {
   }, []);
 
   const handleResetSave = useCallback(() => {
+    telemetry.clearPlayerHistory();
     telemetry.logUserAction('save_reset', undefined, stateRef.current);
     try {
       localStorage.removeItem(SAVE_STORAGE_KEY);
