@@ -68,7 +68,7 @@ interface WorksTabProps {
   onGoToRigs: () => void;
   onGoToFoundry: () => void;
   onBoostRig: (rigId: string) => void;
-  onSelectRigTarget: (rigId: string, symbol: string) => void;
+  onSellRig: (rigId: string) => void;
   onToggleRigAutoSell: (rigId: string) => void;
   onSetRigAutoSellThreshold: (rigId: string, threshold: number) => void;
   onEquipRigModule: (rigId: string, slotIndex: number, moduleId: CompoundId | null) => void;
@@ -96,7 +96,7 @@ export function WorksTab({
   onGoToRigs,
   onGoToFoundry,
   onBoostRig,
-  onSelectRigTarget,
+  onSellRig,
   onToggleRigAutoSell,
   onSetRigAutoSellThreshold,
   onEquipRigModule,
@@ -227,17 +227,6 @@ export function WorksTab({
           return updated;
         });
       }
-      return next;
-    });
-  };
-
-  const handleRetargetRig = (rigId: string, newSymbol: string) => {
-    onSelectRigTarget(rigId, newSymbol);
-    // Keep the rig visible under its newly selected element row
-    setExpandedElements((prev) => {
-      if (prev[newSymbol]) return prev;
-      const next = { ...prev, [newSymbol]: true };
-      persistExpandedElements(next);
       return next;
     });
   };
@@ -611,7 +600,7 @@ export function WorksTab({
             rigFocus={rigFocus}
             isBrownout={isBrownout}
             onBoostRig={onBoostRig}
-            onRetargetRig={handleRetargetRig}
+            onSellRig={onSellRig}
             onToggleRigAutoSell={onToggleRigAutoSell}
             onSetRigAutoSellThreshold={onSetRigAutoSellThreshold}
             onEquipRigModule={onEquipRigModule}
@@ -780,7 +769,7 @@ export function WorksTab({
                       {!atCap && (
                         <div className="mt-2.5 retro-screen p-2">
                           <div className="font-pixel text-[8px] text-[#ffe066] mb-1.5 leading-relaxed">
-                            PICK STARTING ELEMENT ({compatible.length} COMPATIBLE • LV.1 RATE):
+                            PICK ELEMENT TO MINE ({compatible.length} COMPATIBLE • LOCKED AFTER BUY):
                           </div>
                           <div className="grid grid-cols-2 gap-1.5">
                             {compatible.map((el) => {

@@ -51,8 +51,8 @@ import {
   saveGameState,
   sellCompound,
   sellElement,
+  sellRig,
   setRigAutoSellThreshold,
-  setRigTargetElement,
   stepGame,
   toggleRigAutoSell,
 } from './engine/gameEngine';
@@ -367,33 +367,40 @@ export function App() {
     [announceDiscoveries]
   );
 
-  const handleSelectRigTarget = useCallback(
-    (rigId: string, symbol: string) => {
-      const prevRig = stateRef.current.rigs.find((r) => r.id === rigId);
-      const next = setRigTargetElement(stateRef.current, rigId, symbol);
-      if (!next) {
+  const handleSellRig = useCallback(
+    (rigId: string) => {
+      const res = sellRig(stateRef.current, rigId);
+      if (!res) {
         retroAudio.playError();
+        telemetry.logDebug('action_rejected', { action: 'sell_rig', rigId }, stateRef.current);
         return;
       }
-      stateRef.current = next;
-      setState(next);
-      saveGameState(next);
-      retroAudio.playTap();
-      const rig = next.rigs.find((r) => r.id === rigId);
-      const el = ELEMENT_BY_SYMBOL[symbol];
-      if (rig && el) {
-        telemetry.logUserAction(
-          'select_rig_target',
-          { siteId: rig.siteId, rigNumber: rig.rigNumber, from: prevRig?.targetSymbol, to: symbol },
-          next
-        );
-        const site = SITE_BY_ID[rig.siteId];
-        pushToast({
-          kind: 'info',
-          title: `${site.shortName} #${rig.rigNumber} → Mining ${el.symbol}`,
-          subtitle: `Locked strictly onto ${el.name} seam.`,
-        });
-      }
+      stateRef.current = res.nextState;
+      setState(res.nextState);
+      saveGameState(res.nextState);
+      retroAudio.playCash();
+      telemetry.logUserAction(
+        'sell_rig',
+        {
+          siteId: res.soldRig.siteId,
+          rigNumber: res.soldRig.rigNumber,
+          targetSymbol: res.soldRig.targetSymbol,
+          level: res.soldRig.level,
+          refundCash: res.refundCash,
+          returnedModules: res.returnedModules.length,
+        },
+        res.nextState
+      );
+      const site = SITE_BY_ID[res.soldRig.siteId];
+      const modNote =
+        res.returnedModules.length > 0
+          ? ` • ${res.returnedModules.length} Foundry module${res.returnedModules.length === 1 ? '' : 's'} returned`
+          : '';
+      pushToast({
+        kind: 'cash',
+        title: `Sold ${site.shortName} #${res.soldRig.rigNumber} (+${formatCash(res.refundCash)})`,
+        subtitle: `Was mining ${res.soldRig.targetSymbol}${modNote}`,
+      });
     },
     [pushToast]
   );
@@ -1102,7 +1109,7 @@ export function App() {
             }}
             onGoToFoundry={handleGoToFoundry}
             onBoostRig={handleBoostRig}
-            onSelectRigTarget={handleSelectRigTarget}
+            onSellRig={handleSellRig}
             onToggleRigAutoSell={handleToggleRigAutoSell}
             onSetRigAutoSellThreshold={handleSetRigAutoSellThreshold}
             onEquipRigModule={handleEquipRigModule}

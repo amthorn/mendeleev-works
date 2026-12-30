@@ -150,6 +150,21 @@ function formatPlayerHistoryEntry(
         detail: `Mining target: ${getElementLabel(d.targetSymbol)}`,
       };
     }
+    case 'sell_rig': {
+      const siteLabel = getSiteLabel(d.siteId);
+      const rigNum = typeof d.rigNumber === 'number' ? ` #${d.rigNumber}` : '';
+      const refundCash = typeof d.refundCash === 'number' ? d.refundCash : 0;
+      const returnedMods = typeof d.returnedModules === 'number' ? d.returnedModules : 0;
+      const modNote =
+        returnedMods > 0
+          ? ` • Returned ${returnedMods} module${returnedMods === 1 ? '' : 's'} to Foundry`
+          : '';
+      return {
+        category: 'rigs',
+        title: `Sold ${siteLabel}${rigNum} (${getElementLabel(d.targetSymbol)})`,
+        detail: `Refunded +${formatCash(refundCash)}${modNote}`,
+      };
+    }
     case 'level_up_rig': {
       const siteId = typeof d.siteId === 'string' ? (d.siteId as SiteId) : null;
       const siteLabel = getSiteLabel(d.siteId);

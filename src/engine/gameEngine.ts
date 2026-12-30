@@ -570,11 +570,9 @@ export function tickMarket(
 export function getObtainableElements(state: GameState): string[] {
   const set = new Set<string>();
   for (const rig of state.rigs) {
-    for (const el of getCompatibleElements(rig.siteId)) {
-      set.add(el.symbol);
-    }
+    set.add(rig.targetSymbol);
   }
-  return set.size > 0 ? Array.from(set) : ['C', 'O', 'Fe', 'Cu'];
+  return set.size > 0 ? Array.from(set) : ['Cu'];
 }
 
 export function generateContract(
@@ -1092,22 +1090,57 @@ export function boostRig(state: GameState, rigId: string): BoostResult {
   };
 }
 
-export function setRigTargetElement(
+/**
+ * Selling a rig refunds 50% of just the cash requirement for that rig copy
+ * (element costs are non-refundable; equipped Foundry modules return to Foundry stock).
+ */
+export function getRigSellRefund(state: GameState, rig: OwnedRig): number {
+  const existingCount = getRigsBySite(state, rig.siteId).length;
+  const buyCost = getEffectiveBuyRigCost(state, rig.siteId, Math.max(0, existingCount - 1));
+  const cashReq = buyCost.cash ?? 0;
+  return Math.max(1, Math.floor(cashReq * 0.5));
+}
+
+export function sellRig(
   state: GameState,
-  rigId: string,
-  targetSymbol: string
-): GameState | null {
+  rigId: string
+): {
+  nextState: GameState;
+  soldRig: OwnedRig;
+  refundCash: number;
+  returnedModules: CompoundId[];
+} | null {
+  if (state.rigs.length <= 1) return null;
   const rig = state.rigs.find((r) => r.id === rigId);
   if (!rig) return null;
-  const compatible = getCompatibleElements(rig.siteId);
-  if (!compatible.some((e) => e.symbol === targetSymbol)) return null;
-  if (rig.targetSymbol === targetSymbol) return state;
+
+  const refundCash = getRigSellRefund(state, rig);
+  const returnedModules = getRigActiveModules(rig);
+
+  const nextCompounds: Partial<Record<CompoundId, number>> = { ...(state.compounds ?? {}) };
+  for (const modId of returnedModules) {
+    nextCompounds[modId] = (nextCompounds[modId] ?? 0) + 1;
+  }
+
+  const nextRigs = state.rigs.filter((r) => r.id !== rigId);
+  const stillHasAccel = nextRigs.some((r) => isAcceleratorSite(r.siteId));
 
   return {
-    ...state,
-    rigs: state.rigs.map((r) =>
-      r.id === rigId ? { ...r, targetSymbol, progressSec: 0 } : r
-    ),
+    nextState: {
+      ...state,
+      cash: state.cash + refundCash,
+      rigs: nextRigs,
+      compounds: nextCompounds,
+      acceleratorHeat: stillHasAccel ? state.acceleratorHeat : 0,
+      acceleratorOverheated: stillHasAccel ? state.acceleratorOverheated : false,
+      stats: {
+        ...state.stats,
+        totalCashEarned: state.stats.totalCashEarned + refundCash,
+      },
+    },
+    soldRig: rig,
+    refundCash,
+    returnedModules,
   };
 }
 
