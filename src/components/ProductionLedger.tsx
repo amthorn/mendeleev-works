@@ -1,9 +1,9 @@
+import { useState } from 'react';
 import { CATEGORY_META } from '../data/elements';
 import { COMPOUNDS, COMPOUND_BY_ID } from '../data/foundryConfig';
 import { SECTORS, SITE_BY_ID } from '../data/gameConfig';
 import {
   canAffordCost,
-  getCompatibleElements,
   getEffectiveRigLevelUpCost,
   getElementMarketPrice,
   getElementMiningRatePerMin,
@@ -11,7 +11,6 @@ import {
   getRigAutoSellThreshold,
   getRigBoostCost,
   getRigCycleSec,
-  getRigCycleSecForElement,
   getRigHeatGenForLevel,
   getRigHeatGenPerSec,
   getRigLevelPowerFactor,
@@ -20,6 +19,7 @@ import {
   getRigModulesAutoSellMultiplier,
   getRigPowerMW,
   getRigPowerMWForLevel,
+  getRigSellRefund,
   isAcceleratorSite,
 } from '../engine/gameEngine';
 import type {
@@ -37,7 +37,6 @@ import { ElementArt64 } from './ElementArt64';
 import {
   BoltIcon,
   CompoundPixelIcon,
-  ElementVialIcon,
   SitePixelIcon,
 } from './PixelIcons';
 
@@ -82,7 +81,7 @@ interface ProductionLedgerProps {
   rigFocus: { rigId: string; siteId: SiteId; nonce: number } | null;
   isBrownout: boolean;
   onBoostRig: (rigId: string) => void;
-  onRetargetRig: (rigId: string, symbol: string) => void;
+  onSellRig: (rigId: string) => void;
   onToggleRigAutoSell: (rigId: string) => void;
   onSetRigAutoSellThreshold: (rigId: string, threshold: number) => void;
   onEquipRigModule: (rigId: string, slotIndex: number, moduleId: CompoundId | null) => void;
@@ -147,7 +146,7 @@ export function ProductionLedger({
   rigFocus,
   isBrownout,
   onBoostRig,
-  onRetargetRig,
+  onSellRig,
   onToggleRigAutoSell,
   onSetRigAutoSellThreshold,
   onEquipRigModule,
@@ -156,6 +155,7 @@ export function ProductionLedger({
   onInspectRequirement,
   onGoToFoundry,
 }: ProductionLedgerProps) {
+  const [confirmSellRigId, setConfirmSellRigId] = useState<string | null>(null);
   const anyElementExpanded = elementGroups.some((g) => Boolean(expandedElements[g.el.symbol]));
   const anyElementCollapsed = elementGroups.some((g) => !expandedElements[g.el.symbol]);
 
@@ -281,10 +281,6 @@ export function ProductionLedger({
         const meta = CATEGORY_META[el.category];
         const isDiscovered = state.discovered.includes(el.symbol);
         const ownedStock = state.inventory[el.symbol] ?? 0;
-        const compatible = getCompatibleElements(site.id);
-        const undiscoveredCompatible = compatible.filter(
-          (c) => !state.discovered.includes(c.symbol)
-        ).length;
 
         let totalPowerMW = 0;
         let totalRatePerMin = 0;
@@ -459,14 +455,6 @@ export function ProductionLedger({
                   {anyAffordableUpgrade && (
                     <span className="px-1 py-0.5 bg-[#fff3cd] border border-[#99610b] font-pixel text-[6px] text-[#7a4b00] leading-none shrink-0">
                       ▲ UPGRADE
-                    </span>
-                  )}
-                  {undiscoveredCompatible > 0 && (
-                    <span
-                      title={`${undiscoveredCompatible} undiscovered element(s) available on ${site.shortName}`}
-                      className="font-pixel text-[6px] text-[#cc2936] shrink-0"
-                    >
-                      ★ {undiscoveredCompatible} NEW
                     </span>
                   )}
                 </div>
@@ -692,16 +680,16 @@ export function ProductionLedger({
                           <button
                             type="button"
                             aria-expanded={configOpen}
-                            onClick={() => onToggleRigConfig(rig.id)}
-                            title="Mining Config: Element, Auto-Sell & Foundry Gear"
+                            onClick={() => {
+                              setConfirmSellRigId(null);
+                              onToggleRigConfig(rig.id);
+                            }}
+                            title="Rig Config: Auto-Sell, Foundry Gear & Sell Rig"
                             className={`retro-btn px-2 py-1 text-[6px] ${
                               configOpen ? 'retro-btn-blue' : 'retro-btn-cream'
                             }`}
                           >
                             ⚙{configOpen ? ' ▲' : ''}
-                            {!configOpen && undiscoveredCompatible > 0 && (
-                              <span className="text-[#cc2936]">★</span>
-                            )}
                           </button>
                         </div>
                       </div>
@@ -752,91 +740,46 @@ export function ProductionLedger({
                         </div>
                       )}
 
-                      {/* Inline Mining Config Drawer (Element Picker + Auto-Sell + 3-Slot Foundry Gear) */}
+                      {/* Inline Mining Config Drawer (Locked Element + Auto-Sell + 3-Slot Foundry Gear + Sell Rig) */}
                       {configOpen && (
                         <div className="mt-1.5 p-2.5 bg-[#dcd8c6] border-2 border-[#182028] text-[#182028] space-y-2.5">
                           <div className="flex items-center justify-between gap-2 pb-1 border-b border-[#182028]/25">
                             <span className="font-pixel text-[8px] text-[#182028]">
-                              MINING CONFIG • {site.shortName.toUpperCase()} #{rig.rigNumber}
+                              RIG CONFIG • {site.shortName.toUpperCase()} #{rig.rigNumber}
                             </span>
                             <button
                               type="button"
-                              onClick={() => onToggleRigConfig(rig.id)}
+                              onClick={() => {
+                                setConfirmSellRigId(null);
+                                onToggleRigConfig(rig.id);
+                              }}
                               className="font-pixel text-[7px] text-[#2968b8] underline cursor-pointer"
                             >
                               CLOSE ▲
                             </button>
                           </div>
 
-                          {/* Target Element Selector */}
-                          <div className="retro-screen p-2">
-                            <div className="flex items-center justify-between mb-1.5 gap-2">
-                              <span className="font-pixel text-[7px] text-[#ffe066]">
-                                PICK ELEMENT TO MINE (LIVE RATE):
-                              </span>
-                              <span className="text-xs text-[#a8c0d8] shrink-0">
-                                {compatible.length} compatible
-                              </span>
+                          {/* Locked Assigned Element Summary */}
+                          <div className="retro-screen px-2.5 py-2 flex items-center justify-between gap-2">
+                            <div className="min-w-0 leading-tight">
+                              <div className="font-pixel text-[7px] text-[#ffe066]">
+                                🔒 LOCKED SEAM: {el.symbol} — {el.name.toUpperCase()}
+                              </div>
+                              <div className="text-xs text-[#a8c0d8] mt-0.5">
+                                Permanently tuned to {el.name}. Buy another rig in Shop or sell this
+                                rig below to switch elements.
+                              </div>
                             </div>
-                            <div className="grid grid-cols-2 gap-1.5">
-                              {compatible.map((cand) => {
-                                const candMeta = CATEGORY_META[cand.category];
-                                const isSelected = rig.targetSymbol === cand.symbol;
-                                const isCollected = state.discovered.includes(cand.symbol);
-                                const qty = state.inventory[cand.symbol] ?? 0;
-                                const elCycle = getRigCycleSecForElement(
-                                  state,
-                                  rig.siteId,
-                                  rig.level,
-                                  cand.symbol,
-                                  activeModules
-                                );
-                                const elRate = getElementMiningRatePerMin(
-                                  state,
-                                  rig.siteId,
-                                  rig.level,
-                                  cand.symbol,
-                                  activeModules
-                                );
-
-                                return (
-                                  <button
-                                    key={cand.symbol}
-                                    type="button"
-                                    onClick={() => onRetargetRig(rig.id, cand.symbol)}
-                                    style={{
-                                      backgroundColor: isSelected ? candMeta.border : candMeta.bg,
-                                      borderColor: isSelected ? '#ffffff' : candMeta.border,
-                                      color: isSelected ? '#182028' : candMeta.text,
-                                    }}
-                                    className="p-2 border-2 text-left cursor-pointer transition-transform active:scale-95 flex flex-col justify-between"
-                                  >
-                                    <div className="flex items-center justify-between gap-1">
-                                      <span className="font-pixel text-[9px]">
-                                        {isSelected ? '▶' : ''}
-                                        {cand.symbol}
-                                      </span>
-                                      {!isCollected ? (
-                                        <span className="font-pixel text-[7px] px-1 bg-[#cc2936] text-white">
-                                          NEW
-                                        </span>
-                                      ) : (
-                                        <ElementVialIcon collected className="w-3.5 h-3.5" />
-                                      )}
-                                    </div>
-                                    <div className="text-sm leading-tight truncate mt-0.5 font-bold">
-                                      {cand.name}
-                                    </div>
-                                    <div className="flex items-center justify-between text-xs leading-tight mt-0.5 opacity-95">
-                                      <span>
-                                        {formatRate(elRate)} ({elCycle.toFixed(1)}s)
-                                      </span>
-                                      <span>x{qty}</span>
-                                    </div>
-                                  </button>
-                                );
-                              })}
-                            </div>
+                            <span
+                              style={{
+                                backgroundColor: meta.bg,
+                                borderColor: meta.border,
+                                color: meta.text,
+                              }}
+                              className="px-2 py-1 border-2 font-pixel text-[8px] shrink-0"
+                            >
+                              {el.symbol}
+                            </span>
                           </div>
 
                           {/* Per-Rig Auto-Sell Toggle & Target Threshold Strip */}
@@ -1127,6 +1070,75 @@ export function ProductionLedger({
                                           </button>
                                         );
                                       })}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
+
+                          {/* Decommission / Sell Rig (50% Cash Refund) */}
+                          {(() => {
+                            const sellRefund = getRigSellRefund(state, rig);
+                            const canSell = state.rigs.length > 1;
+                            const isConfirming = confirmSellRigId === rig.id;
+                            return (
+                              <div className="pt-2 border-t-2 border-dashed border-[#8a9cb0]">
+                                {!canSell ? (
+                                  <div className="px-2.5 py-2 bg-[#ece9dc] border-2 border-[#8a9cb0] text-xs text-[#506070] text-center">
+                                    Cannot sell your final active rig — buy another rig first.
+                                  </div>
+                                ) : !isConfirming ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmSellRigId(rig.id)}
+                                    className="retro-btn retro-btn-red w-full py-2 text-[8px]"
+                                  >
+                                    SELL RIG FOR +{formatCash(sellRefund)} (50% CASH VALUE)
+                                  </button>
+                                ) : (
+                                  <div className="p-2.5 bg-[#fce0e2] border-2 border-[#cc2936] space-y-2">
+                                    <div className="text-sm font-bold text-[#6e0e16] leading-snug">
+                                      Sell {site.shortName} #{rig.rigNumber} (Lv.{rig.level},{' '}
+                                      {el.symbol}) for{' '}
+                                      <span className="text-[#1c8a3b]">
+                                        +{formatCash(sellRefund)}
+                                      </span>
+                                      ?
+                                    </div>
+                                    <div className="text-xs text-[#7d1d25] leading-snug">
+                                      Refunds 50% of the cash purchase price only (element costs are
+                                      not refunded).
+                                      {activeModules.length > 0 && (
+                                        <>
+                                          {' '}
+                                          Your{' '}
+                                          <strong>
+                                            {activeModules.length} equipped Foundry module
+                                            {activeModules.length === 1 ? '' : 's'}
+                                          </strong>{' '}
+                                          will be returned to Foundry stock.
+                                        </>
+                                      )}
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmSellRigId(null)}
+                                        className="retro-btn retro-btn-cream py-1.5 text-[8px]"
+                                      >
+                                        CANCEL
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setConfirmSellRigId(null);
+                                          onSellRig(rig.id);
+                                        }}
+                                        className="retro-btn retro-btn-red py-1.5 text-[8px]"
+                                      >
+                                        CONFIRM SELL
+                                      </button>
                                     </div>
                                   </div>
                                 )}

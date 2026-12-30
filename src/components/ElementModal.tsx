@@ -41,7 +41,7 @@ export function ElementModal({
   const site = SITE_BY_ID[el.siteId];
   const siteRigs = getRigsBySite(state, el.siteId);
   const miningNow = siteRigs.filter((r) => r.targetSymbol === el.symbol);
-  const jumpRig = miningNow[0] ?? siteRigs[0] ?? null;
+  const jumpRig = miningNow[0] ?? null;
   const siteReady = siteRigs.length > 0;
   const atMaxRigs = siteRigs.length >= site.maxRigs;
   const upgradesUsing = getUpgradesUsingElement(el.symbol);
@@ -169,20 +169,16 @@ export function ElementModal({
             {jumpRig ? (
               <button
                 onClick={() => onJumpToOwnedRig(jumpRig.id, el.siteId)}
-                className={`retro-btn w-full py-2 px-2 text-[8px] whitespace-normal text-center leading-relaxed ${
-                  miningNow.length > 0 ? 'retro-btn-green' : 'retro-btn-blue'
-                }`}
+                className="retro-btn retro-btn-green w-full py-2 px-2 text-[8px] whitespace-normal text-center leading-relaxed"
               >
-                {miningNow.length > 0
-                  ? `▶ GO TO ${site.shortName.toUpperCase()} #${jumpRig.rigNumber} (MINING ${el.symbol})`
-                  : `▶ GO TO OWNED ${site.shortName.toUpperCase()} #${jumpRig.rigNumber} (MINING ${jumpRig.targetSymbol})`}
+                ▶ GO TO {site.shortName.toUpperCase()} #{jumpRig.rigNumber} (MINING {el.symbol})
               </button>
             ) : (
               <button
                 disabled
                 className="retro-btn retro-btn-cream w-full py-2 px-2 text-[8px] whitespace-normal text-center leading-relaxed"
               >
-                NO OWNED RIG FOR {el.symbol} YET
+                NO RIG MINING {el.symbol} YET
               </button>
             )}
 
@@ -191,8 +187,8 @@ export function ElementModal({
               className="retro-btn retro-btn-gold w-full py-2 px-2 text-[8px] whitespace-normal text-center leading-relaxed"
             >
               {atMaxRigs
-                ? `▶ VIEW ${site.name.toUpperCase()} IN SHOP (MAX OWNED)`
-                : `▶ BUY ${site.name.toUpperCase()} IN SHOP`}
+                ? `▶ VIEW ${site.name.toUpperCase()} IN SHOP (MAX OWNED — SELL ONE TO FREE SLOT)`
+                : `▶ BUY ${site.name.toUpperCase()} FOR ${el.symbol} IN SHOP`}
             </button>
           </div>
         </div>
