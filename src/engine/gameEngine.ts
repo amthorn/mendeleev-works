@@ -384,11 +384,11 @@ export function createInitialState(now = Date.now()): GameState {
 }
 
 export const FIRST_DISCOVERY_BONUS = 100;
-export const DISCOVERY_BONUS_GROWTH = 1.25;
+export const DISCOVERY_BONUS_GROWTH = 1.125; // +1/8th (+12.5%) per newly discovered element
 
 /**
- * Compounding first-discovery cash bonus (+25% per new element):
- * 1st new element = $100, 2nd = $125, 3rd = $156, 4th = $195, ..., n-th = round($100 * 1.25^(n-1)).
+ * Compounding first-discovery cash bonus (+1/8th / +12.5% per new element):
+ * 1st new element = $100, 2nd = $113, 3rd = $127, 4th = $142, ..., n-th = round($100 * 1.125^(n-1)).
  */
 export function getDiscoveryBonus(discoveredCountBefore: number): number {
   return Math.round(
