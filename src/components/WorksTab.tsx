@@ -80,6 +80,33 @@ function formatRate(perMin: number): string {
   return `${perMin.toFixed(2)}/m`;
 }
 
+function GreenCheckTick({
+  className = 'w-4 h-4 shrink-0',
+  title = 'All upgrades complete',
+}: {
+  className?: string;
+  title?: string;
+}) {
+  return (
+    <span className="inline-flex items-center shrink-0" title={title}>
+      <svg
+        viewBox="0 0 12 12"
+        shapeRendering="crispEdges"
+        className={className}
+        aria-label={title}
+      >
+        <rect x="0" y="0" width="12" height="12" fill="#0c4a1c" />
+        <rect x="1" y="1" width="10" height="10" fill="#2fd657" />
+        <rect x="2" y="6" width="2" height="2" fill="#ffffff" />
+        <rect x="4" y="8" width="2" height="2" fill="#ffffff" />
+        <rect x="6" y="6" width="2" height="2" fill="#ffffff" />
+        <rect x="8" y="4" width="2" height="2" fill="#ffffff" />
+        <rect x="9" y="2" width="1" height="2" fill="#ffffff" />
+      </svg>
+    </span>
+  );
+}
+
 export function WorksTab({
   mode,
   state,
@@ -558,6 +585,7 @@ export function WorksTab({
 
             const levelLabel =
               minLevel === maxLevel ? `LV.${minLevel}` : `LV.${minLevel}–${maxLevel}`;
+            const allRigsMaxed = rigs.length > 0 && minLevel >= site.maxLevel;
 
             // ==================== COLLAPSED SUMMARY CARD ====================
             if (isCollapsed) {
@@ -584,9 +612,17 @@ export function WorksTab({
                     }}
                     className="flex flex-wrap items-center justify-between gap-1.5 pb-2 mb-2 border-b-2 border-[#d5d2c2] cursor-pointer"
                   >
-                    <h3 className="font-pixel text-[10px] sm:text-[11px] text-[#182028] leading-relaxed break-words">
-                      {site.name}
-                    </h3>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {allRigsMaxed && (
+                        <GreenCheckTick
+                          className="w-4 h-4 shrink-0"
+                          title={`All ${site.name} upgrades complete (Lv.${site.maxLevel})`}
+                        />
+                      )}
+                      <h3 className="font-pixel text-[10px] sm:text-[11px] text-[#182028] leading-relaxed break-words">
+                        {site.name}
+                      </h3>
+                    </div>
                     <div className="flex items-center gap-1.5 shrink-0">
                       <span
                         className="font-pixel text-[8px] px-1.5 py-0.5 border-2 border-[#182028] text-white"
@@ -618,8 +654,14 @@ export function WorksTab({
 
                     <div className="flex-1 min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-base text-[#506070]">
-                        <span className="font-pixel text-[8px] px-1.5 py-0.5 bg-[#e7e5d6] border border-[#182028] text-[#182028]">
-                          {levelLabel}
+                        <span
+                          className={`font-pixel text-[8px] px-1.5 py-0.5 border ${
+                            allRigsMaxed
+                              ? 'bg-[#2fd657] border-[#0c4a1c] text-[#04240d]'
+                              : 'bg-[#e7e5d6] border-[#182028] text-[#182028]'
+                          }`}
+                        >
+                          {allRigsMaxed ? `✓ ${levelLabel} MAX` : levelLabel}
                         </span>
                         <span className="inline-flex items-center gap-1">
                           <BoltIcon className="w-4 h-4 shrink-0" />
@@ -630,17 +672,23 @@ export function WorksTab({
                         </span>
                       </div>
 
-                      {(isOverheated || upgradeReadyCount > 0 || autoSellCount > 0) && (
+                      {(isOverheated || allRigsMaxed || upgradeReadyCount > 0 || autoSellCount > 0) && (
                         <div className="flex flex-wrap items-center gap-1.5">
                           {isOverheated && (
                             <span className="px-1.5 py-0.5 bg-[#ef233c] text-white border border-[#182028] font-pixel text-[7px]">
                               OVERHEATED — EXPAND TO VENT
                             </span>
                           )}
-                          {upgradeReadyCount > 0 && (
-                            <span className="px-1.5 py-0.5 bg-[#12b847] text-white border border-[#182028] font-pixel text-[7px]">
-                              ▲ {upgradeReadyCount} UPGRADE{upgradeReadyCount === 1 ? '' : 'S'} READY
+                          {allRigsMaxed ? (
+                            <span className="px-1.5 py-0.5 bg-[#2fd657] text-[#04240d] border border-[#0c4a1c] font-pixel text-[7px]">
+                              ✓ ALL UPGRADES COMPLETE
                             </span>
+                          ) : (
+                            upgradeReadyCount > 0 && (
+                              <span className="px-1.5 py-0.5 bg-[#12b847] text-white border border-[#182028] font-pixel text-[7px]">
+                                ▲ {upgradeReadyCount} UPGRADE{upgradeReadyCount === 1 ? '' : 'S'} READY
+                              </span>
+                            )
                           )}
                           {activelySellingCount > 0 && (
                             <span className="px-1.5 py-0.5 border border-[#182028] font-pixel text-[7px] bg-[#ffe066] text-[#211604]">
@@ -1322,12 +1370,22 @@ export function WorksTab({
                   className="bg-[#233345] border-3 border-[#182028] px-3 py-2 shadow-[3px_3px_0_#0d151e] flex flex-wrap items-center justify-between gap-2 cursor-pointer"
                 >
                   <div className="min-w-0">
-                    <div className="font-pixel text-[9px] sm:text-[10px] text-[#ffe066] leading-relaxed break-words">
-                      {site.name}
+                    <div className="flex items-center gap-1.5">
+                      {allRigsMaxed && (
+                        <GreenCheckTick
+                          className="w-4 h-4 shrink-0"
+                          title={`All ${site.name} upgrades complete (Lv.${site.maxLevel})`}
+                        />
+                      )}
+                      <div className="font-pixel text-[9px] sm:text-[10px] text-[#ffe066] leading-relaxed break-words">
+                        {site.name}
+                      </div>
                     </div>
                     <div className="text-sm text-[#d5e3f2] flex flex-wrap items-center gap-x-2">
                       <span>{rigs.length} RIGS</span>
-                      <span>• {levelLabel}</span>
+                      <span className={allRigsMaxed ? 'text-[#62f598] font-bold' : ''}>
+                        • {allRigsMaxed ? `✓ ${levelLabel} MAX` : levelLabel}
+                      </span>
                       <span className="inline-flex items-center gap-1">
                         • <BoltIcon className="w-4 h-4 shrink-0" />
                         {totalPowerMW} MW
