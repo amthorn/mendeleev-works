@@ -93,6 +93,44 @@ class RetroSynth {
     this.tone(260, 0.16, 'sawtooth', 0.04, 0, 110);
   }
 
+  public playCraft() {
+    // Crisp forge anvil strike + harmonic ring
+    this.tone(220, 0.07, 'triangle', 0.08, 0, 140);
+    this.tone(659.25, 0.11, 'square', 0.045, 0.05);
+    this.tone(987.77, 0.16, 'triangle', 0.06, 0.11);
+  }
+
+  public playLandmark() {
+    // Grand civic dedication chord arpeggio
+    const notes = [392.0, 493.88, 587.33, 783.99, 987.77];
+    notes.forEach((n, i) => {
+      this.tone(n, 0.22, 'triangle', 0.08, i * 0.075);
+      this.tone(n * 0.5, 0.2, 'square', 0.035, i * 0.075);
+    });
+  }
+
+  public playCompletionFanfare() {
+    // Triumphant 16-bit SNES Periodic Table mastery fanfare + firework crackles
+    const melody = [
+      { f: 523.25, t: 0.0, d: 0.14 },
+      { f: 659.25, t: 0.13, d: 0.14 },
+      { f: 783.99, t: 0.26, d: 0.14 },
+      { f: 1046.5, t: 0.4, d: 0.28 },
+      { f: 880.0, t: 0.68, d: 0.14 },
+      { f: 987.77, t: 0.82, d: 0.14 },
+      { f: 1046.5, t: 0.98, d: 0.48 },
+    ];
+    for (const note of melody) {
+      this.tone(note.f, note.d, 'square', 0.055, note.t);
+      this.tone(note.f * 0.5, note.d + 0.04, 'triangle', 0.07, note.t);
+    }
+    // Gentle firework rocket pops over the next ~3 seconds
+    for (const popT of [0.55, 1.25, 1.85, 2.45, 3.05]) {
+      this.tone(180, 0.12, 'sawtooth', 0.04, popT, 620);
+      this.tone(1240, 0.16, 'triangle', 0.045, popT + 0.12, 320);
+    }
+  }
+
   public playError() {
     this.tone(160, 0.12, 'sawtooth', 0.05, 0, 120);
   }

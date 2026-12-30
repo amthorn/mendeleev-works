@@ -1,4 +1,4 @@
-import type { SiteId, UpgradeId } from '../types/game';
+import type { CompoundId, LandmarkId, SiteId, UpgradeId } from '../types/game';
 import { RigArt64 } from './RigArt64';
 
 interface IconProps {
@@ -123,6 +123,23 @@ export function TabShopIcon({ className = 'w-5 h-5' }: IconProps) {
   );
 }
 
+export function TabTownIcon({ className = 'w-5 h-5' }: IconProps) {
+  return (
+    <svg viewBox="0 0 16 16" shapeRendering="crispEdges" className={className} aria-hidden="true">
+      {/* Town Hall Cupola & Foundry Chimney Icon */}
+      <rect x="7" y="1" width="2" height="2" fill="#ffe066" />
+      <rect x="5" y="3" width="6" height="3" fill="#182028" />
+      <rect x="6" y="4" width="4" height="2" fill="#e5ac24" />
+      <rect x="2" y="6" width="12" height="9" fill="#182028" />
+      <rect x="3" y="7" width="10" height="7" fill="#b86253" />
+      <rect x="4" y="8" width="2" height="2" fill="#ffe066" />
+      <rect x="10" y="8" width="2" height="2" fill="#5ce6ff" />
+      <rect x="7" y="10" width="2" height="4" fill="#3a2518" />
+      <rect x="1" y="14" width="14" height="1" fill="#506275" />
+    </svg>
+  );
+}
+
 export function TabTableIcon({ className = 'w-5 h-5' }: IconProps) {
   return (
     <svg viewBox="0 0 16 16" shapeRendering="crispEdges" className={className} aria-hidden="true">
@@ -183,10 +200,47 @@ export function SitePixelIcon({
   return <RigArt64 siteId={siteId} className={className} />;
 }
 
-const UTILITY_COLS = 4;
-const UTILITY_ROWS = 2;
-const UTILITY_SHEET_URL = '/sprites/utility-icons.png?v=px4';
+const SHEET_4X2_COLS = 4;
+const SHEET_4X2_ROWS = 2;
 
+function Sprite4x2({
+  url,
+  idx,
+  className,
+}: {
+  url: string;
+  idx: number;
+  className: string;
+}) {
+  const col = idx % SHEET_4X2_COLS;
+  const row = Math.floor(idx / SHEET_4X2_COLS);
+
+  return (
+    <div
+      className={`relative overflow-hidden select-none ${className}`}
+      aria-hidden="true"
+    >
+      <img
+        src={url}
+        alt=""
+        draggable={false}
+        style={{
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          width: `${SHEET_4X2_COLS * 100}%`,
+          height: `${SHEET_4X2_ROWS * 100}%`,
+          maxWidth: 'none',
+          display: 'block',
+          imageRendering: 'pixelated',
+          transform: `translate(${-(col * 100) / SHEET_4X2_COLS}%, ${-(row * 100) / SHEET_4X2_ROWS}%)`,
+        }}
+      />
+    </div>
+  );
+}
+
+const UTILITY_SHEET_URL = '/sprites/utility-icons.png?v=px4';
 const UTILITY_SPRITE_INDEX: Record<UpgradeId, number> = {
   generators: 0,
   geothermal_plants: 1,
@@ -205,31 +259,49 @@ export function UpgradePixelIcon({
   id: UpgradeId;
   className?: string;
 }) {
-  const idx = UTILITY_SPRITE_INDEX[id] ?? 0;
-  const col = idx % UTILITY_COLS;
-  const row = Math.floor(idx / UTILITY_COLS);
+  return <Sprite4x2 url={UTILITY_SHEET_URL} idx={UTILITY_SPRITE_INDEX[id] ?? 0} className={className} />;
+}
 
-  return (
-    <div
-      className={`relative overflow-hidden select-none ${className}`}
-      aria-hidden="true"
-    >
-      <img
-        src={UTILITY_SHEET_URL}
-        alt=""
-        draggable={false}
-        style={{
-          position: 'absolute',
-          top: 0,
-          left: 0,
-          width: `${UTILITY_COLS * 100}%`,
-          height: `${UTILITY_ROWS * 100}%`,
-          maxWidth: 'none',
-          display: 'block',
-          imageRendering: 'pixelated',
-          transform: `translate(${-(col * 100) / UTILITY_COLS}%, ${-(row * 100) / UTILITY_ROWS}%)`,
-        }}
-      />
-    </div>
-  );
+const COMPOUNDS_SHEET_URL = '/sprites/compounds-sheet.png?v=px5';
+const COMPOUND_SPRITE_INDEX: Record<CompoundId, number> = {
+  steel_beam: 0,
+  brass_valves: 1,
+  optic_glass: 2,
+  grid_battery: 3,
+  tungsten_carbide: 4,
+  titanium_alloy: 5,
+  superconductor: 6,
+  shielded_core: 7,
+};
+
+export function CompoundPixelIcon({
+  id,
+  className = 'w-12 h-12',
+}: {
+  id: CompoundId;
+  className?: string;
+}) {
+  return <Sprite4x2 url={COMPOUNDS_SHEET_URL} idx={COMPOUND_SPRITE_INDEX[id] ?? 0} className={className} />;
+}
+
+const LANDMARKS_SHEET_URL = '/sprites/landmarks-sheet.png?v=px5';
+const LANDMARK_SPRITE_INDEX: Record<LandmarkId, number> = {
+  water_tower: 0,
+  neon_district: 1,
+  optic_spire: 2,
+  battery_bank: 3,
+  titanium_bridge: 4,
+  cryo_observatory: 5,
+  assay_mint: 6,
+  tokamak_dome: 7,
+};
+
+export function LandmarkPixelIcon({
+  id,
+  className = 'w-12 h-12',
+}: {
+  id: LandmarkId;
+  className?: string;
+}) {
+  return <Sprite4x2 url={LANDMARKS_SHEET_URL} idx={LANDMARK_SPRITE_INDEX[id] ?? 0} className={className} />;
 }

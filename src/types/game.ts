@@ -59,7 +59,59 @@ export type UpgradeId =
   | 'cryo'
   | 'spectrometer';
 
-export type TabId = 'rigs' | 'shop' | 'table' | 'market' | 'menu';
+export type TabId = 'rigs' | 'shop' | 'town' | 'table' | 'market' | 'menu';
+
+export type CompoundId =
+  | 'steel_beam'
+  | 'brass_valves'
+  | 'optic_glass'
+  | 'grid_battery'
+  | 'tungsten_carbide'
+  | 'titanium_alloy'
+  | 'superconductor'
+  | 'shielded_core';
+
+export type LandmarkId =
+  | 'water_tower'
+  | 'neon_district'
+  | 'optic_spire'
+  | 'battery_bank'
+  | 'titanium_bridge'
+  | 'cryo_observatory'
+  | 'assay_mint'
+  | 'tokamak_dome';
+
+export interface RigModuleEffect {
+  speedBonus?: number; // e.g. 0.25 => +25% mining speed
+  powerSavings?: number; // e.g. 0.20 => -20% MW draw
+  autoSellBonus?: number; // e.g. 0.20 => +20% cash on rig auto-sell
+  summary: string;
+}
+
+export interface CompoundDef {
+  id: CompoundId;
+  name: string;
+  formula: string;
+  tagline: string;
+  tier: 1 | 2 | 3 | 4 | 5;
+  ingredients: Record<string, number>;
+  craftCash: number;
+  baseSellValue: number;
+  moduleEffect: RigModuleEffect;
+  accentColor: string;
+}
+
+export interface LandmarkDef {
+  id: LandmarkId;
+  name: string;
+  tagline: string;
+  tier: 1 | 2 | 3 | 4 | 5;
+  cost: ResourceCost;
+  reputationReward: number;
+  perkLabel: string;
+  perkDetail: string;
+  accentColor: string;
+}
 
 export interface ElementDef {
   z: number;
@@ -76,6 +128,7 @@ export interface ElementDef {
 export interface ResourceCost {
   cash?: number;
   elements?: Record<string, number>;
+  compounds?: Partial<Record<CompoundId, number>>;
   minUpgrade?: { id: UpgradeId; level: number };
   minPowerCapacity?: number;
 }
@@ -116,6 +169,7 @@ export interface OwnedRig {
   progressSec: number;
   autoSell?: boolean;
   autoSellThreshold?: number;
+  moduleId?: CompoundId | null;
   lastYield: {
     symbol: string;
     amount: number;
@@ -128,7 +182,7 @@ export interface OwnedRig {
 }
 
 export interface MarketEntry {
-  multiplier: number; // 0.70 to 1.60
+  multiplier: number; // 0.70 to 1.60 (up to 1.85 with Optic Signal Spire)
   prevMultiplier: number;
   trend: 'up' | 'down' | 'flat';
 }
@@ -168,6 +222,7 @@ export interface GameStats {
   totalElementsSold: number;
   totalHarvests: number;
   contractsCompleted: number;
+  compoundsCrafted?: number;
   playTimeSec: number;
   reputation: number;
   lastOfflineSummary: {
@@ -189,7 +244,10 @@ export interface GameState {
   version: number;
   cash: number;
   inventory: Record<string, number>;
+  compounds: Partial<Record<CompoundId, number>>;
+  landmarks: LandmarkId[];
   discovered: string[];
+  completionCelebrated?: boolean;
   rigs: OwnedRig[];
   upgrades: Record<UpgradeId, number>;
   market: Record<string, MarketEntry>;

@@ -139,6 +139,18 @@ export function MenuTab({
               {state.stats.reputation} REP
             </div>
           </div>
+          <div className="retro-inset p-2">
+            <div className="font-pixel text-[7px] text-[#506070]">COMPOUNDS CRAFTED</div>
+            <div className="text-xl font-bold text-[#2968b8] mt-0.5">
+              {formatCount(state.stats.compoundsCrafted ?? 0)}
+            </div>
+          </div>
+          <div className="retro-inset p-2">
+            <div className="font-pixel text-[7px] text-[#506070]">CIVIC LANDMARKS</div>
+            <div className="text-xl font-bold text-[#1c8a3b] mt-0.5">
+              {state.landmarks?.length ?? 0}/8 Built
+            </div>
+          </div>
         </div>
 
         {/* Offline Summary */}

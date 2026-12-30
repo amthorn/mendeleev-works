@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { CompletionCelebration } from './components/CompletionCelebration';
 import { ElementModal } from './components/ElementModal';
 import { MarketTab } from './components/MarketTab';
 import { MenuTab } from './components/MenuTab';
@@ -14,36 +15,55 @@ import {
   TabRigsIcon,
   TabShopIcon,
   TabTableIcon,
+  TabTownIcon,
 } from './components/PixelIcons';
+import { TownTab } from './components/TownTab';
 import { WorksTab } from './components/WorksTab';
 import { ELEMENT_BY_SYMBOL, TOTAL_ELEMENTS } from './data/elements';
-import { SITES, SITE_BY_ID, UPGRADES, UPGRADE_BY_ID, getBuyRigCost } from './data/gameConfig';
+import { COMPOUND_BY_ID, LANDMARKS, LANDMARK_BY_ID } from './data/foundryConfig';
+import { SITES, SITE_BY_ID, UPGRADES, UPGRADE_BY_ID } from './data/gameConfig';
 import {
   SAVE_STORAGE_KEY,
   boostRig,
+  buildLandmark,
   buyNewRig,
   calculateOfflineProgress,
   canAffordCost,
   completeContract,
+  craftCompound,
   createInitialState,
+  equipRigModule,
+  getEffectiveBuyRigCost,
   getMaxPowerMW,
   getRigLevelSpeedMultiplier,
   getRigsBySite,
   getUsedPowerMW,
+  hasLandmark,
   isAcceleratorSite,
   levelUpRig,
   loadGameState,
+  markCompletionCelebrated,
   mergeOfflineReports,
   parseAndValidateSave,
   purchaseUpgrade,
   saveGameState,
+  sellCompound,
   sellElement,
   setRigAutoSellThreshold,
   setRigTargetElement,
   stepGame,
   toggleRigAutoSell,
 } from './engine/gameEngine';
-import type { GameState, OfflineReport, SiteId, TabId, ToastNotice, UpgradeId } from './types/game';
+import type {
+  CompoundId,
+  GameState,
+  LandmarkId,
+  OfflineReport,
+  SiteId,
+  TabId,
+  ToastNotice,
+  UpgradeId,
+} from './types/game';
 import { retroAudio } from './utils/audio';
 import { formatCash } from './utils/format';
 
@@ -65,6 +85,12 @@ export function App() {
     initialLoadRef.current.offlineReport
   );
   const [activeTab, setActiveTab] = useState<TabId>('rigs');
+  const [townSectionFocus, setTownSectionFocus] = useState<{
+    section: 'skyline' | 'foundry';
+    nonce: number;
+  } | null>(null);
+  const [celebrationPhase, setCelebrationPhase] = useState<'fireworks' | 'modal' | null>(null);
+  const [celebrationRunId, setCelebrationRunId] = useState<number>(0);
   const [shopFocus, setShopFocus] = useState<{ siteId: SiteId; symbol: string; nonce: number } | null>(
     null
   );
@@ -476,6 +502,146 @@ export function App() {
     retroAudio.playTap();
   }, []);
 
+  const handleGoToFoundry = useCallback(() => {
+    setTownSectionFocus({ section: 'foundry', nonce: Date.now() });
+    setActiveTab('town');
+    retroAudio.playTap();
+  }, []);
+
+  const handleCraftCompound = useCallback(
+    (compoundId: CompoundId, qty: number) => {
+      const res = craftCompound(stateRef.current, compoundId, qty);
+      if (!res) {
+        retroAudio.playError();
+        return;
+      }
+      stateRef.current = res.nextState;
+      setState(res.nextState);
+      saveGameState(res.nextState);
+      retroAudio.playCraft();
+      const def = COMPOUND_BY_ID[compoundId];
+      pushToast({
+        kind: 'upgrade',
+        title: `Crafted ${res.crafted}× ${def.name}`,
+        subtitle: `Foundry stock: x${res.nextState.compounds?.[compoundId] ?? 0} • ${def.moduleEffect.summary}`,
+      });
+    },
+    [pushToast]
+  );
+
+  const handleSellCompound = useCallback(
+    (compoundId: CompoundId, qty: number) => {
+      const res = sellCompound(stateRef.current, compoundId, qty);
+      if (!res) {
+        retroAudio.playError();
+        return;
+      }
+      stateRef.current = res.nextState;
+      setState(res.nextState);
+      saveGameState(res.nextState);
+      retroAudio.playCash();
+      const def = COMPOUND_BY_ID[compoundId];
+      pushToast({
+        kind: 'cash',
+        title: `Sold ${res.sold}× ${def.name}`,
+        subtitle: `+${formatCash(res.earned)}`,
+      });
+    },
+    [pushToast]
+  );
+
+  const handleEquipRigModule = useCallback(
+    (rigId: string, moduleId: CompoundId | null) => {
+      const next = equipRigModule(stateRef.current, rigId, moduleId);
+      if (!next) {
+        retroAudio.playError();
+        return;
+      }
+      stateRef.current = next;
+      setState(next);
+      saveGameState(next);
+      retroAudio.playUpgrade();
+      const rig = next.rigs.find((r) => r.id === rigId);
+      if (rig) {
+        const site = SITE_BY_ID[rig.siteId];
+        if (moduleId) {
+          const def = COMPOUND_BY_ID[moduleId];
+          pushToast({
+            kind: 'upgrade',
+            title: `Installed ${def.name}`,
+            subtitle: `${site.shortName} #${rig.rigNumber}: ${def.moduleEffect.summary}`,
+          });
+        } else {
+          pushToast({
+            kind: 'info',
+            title: `Module Unequipped`,
+            subtitle: `Returned to Foundry stockpile`,
+          });
+        }
+      }
+    },
+    [pushToast]
+  );
+
+  const handleBuildLandmark = useCallback(
+    (landmarkId: LandmarkId) => {
+      const res = buildLandmark(stateRef.current, landmarkId);
+      if (!res) {
+        retroAudio.playError();
+        return;
+      }
+      stateRef.current = res.nextState;
+      setState(res.nextState);
+      saveGameState(res.nextState);
+      retroAudio.playLandmark();
+      const def = LANDMARK_BY_ID[landmarkId];
+      pushToast({
+        kind: 'discovery',
+        title: `LANDMARK BUILT: ${def.name}!`,
+        subtitle: `${def.perkLabel} • +${res.repEarned} Rep`,
+      });
+    },
+    [pushToast]
+  );
+
+  const startCompletionCelebration = useCallback(() => {
+    setCelebrationRunId((n) => n + 1);
+    setCelebrationPhase('fireworks');
+    retroAudio.playCompletionFanfare();
+  }, []);
+
+  // Trigger fireworks -> congratulations popup immediately when the 118th element is collected!
+  useEffect(() => {
+    if (
+      state.discovered.length >= TOTAL_ELEMENTS &&
+      !state.completionCelebrated &&
+      !offlineReport &&
+      celebrationPhase === null
+    ) {
+      const marked = markCompletionCelebrated(stateRef.current);
+      stateRef.current = marked;
+      setState(marked);
+      saveGameState(marked);
+      startCompletionCelebration();
+    }
+  }, [
+    state.discovered.length,
+    state.completionCelebrated,
+    offlineReport,
+    celebrationPhase,
+    startCompletionCelebration,
+  ]);
+
+  // Transition from fireworks display to the Congratulations popup after ~3.8 seconds
+  useEffect(() => {
+    if (celebrationPhase !== 'fireworks') return;
+    const timer = window.setTimeout(() => {
+      setCelebrationPhase('modal');
+    }, 3800);
+    return () => window.clearTimeout(timer);
+  }, [celebrationPhase, celebrationRunId]);
+
+  const allElementsCollected = state.discovered.length >= TOTAL_ELEMENTS;
   const usedMW = getUsedPowerMW(state);
   const maxMW = getMaxPowerMW(state);
   const powerOverload = usedMW > maxMW;
@@ -484,10 +650,14 @@ export function App() {
     c.requirements.every((r) => (state.inventory[r.symbol] ?? 0) >= r.amount)
   ).length;
 
+  const readyLandmarksCount = LANDMARKS.filter(
+    (l) => !hasLandmark(state, l.id) && canAffordCost(state, l.cost)
+  ).length;
+
   const affordableShopTotal =
     SITES.filter((site) => {
       const owned = getRigsBySite(state, site.id).length;
-      return owned < site.maxRigs && canAffordCost(state, getBuyRigCost(site.id, owned));
+      return owned < site.maxRigs && canAffordCost(state, getEffectiveBuyRigCost(state, site.id, owned));
     }).length +
     UPGRADES.filter((u) => {
       const cur = state.upgrades[u.id];
@@ -514,6 +684,13 @@ export function App() {
       icon: <TabShopIcon className="w-5 h-5" />,
       badge: affordableShopTotal,
       badgeColor: 'bg-[#38c958] text-[#0b2412]',
+    },
+    {
+      id: 'town',
+      label: 'TOWN',
+      icon: <TabTownIcon className="w-5 h-5" />,
+      badge: readyLandmarksCount,
+      badgeColor: 'bg-[#ffe066] text-[#211604]',
     },
     {
       id: 'table',
@@ -570,22 +747,22 @@ export function App() {
           </div>
 
           {/* 3 Compact Municipal HUD Readouts: Cash, Power MW, Periodic Table X/118 */}
-          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1fr)] gap-1.5">
-            <div className="bg-[#f8f7ee] border-2 border-[#182028] px-1.5 sm:px-2 py-1 flex items-center gap-1 sm:gap-1.5 min-w-0 shadow-[inset_0_2px_0_#ffffff]">
-              <CoinIcon className="w-5 h-5 shrink-0" />
-              <span className="font-pixel text-[8px] sm:text-[9px] text-[#182028] truncate">
+          <div className="grid grid-cols-[minmax(0,0.95fr)_minmax(0,1.35fr)_minmax(0,1.1fr)] gap-1.5">
+            <div className="bg-[#f8f7ee] border-2 border-[#182028] px-1 sm:px-2 py-1 flex items-center gap-1 sm:gap-1.5 min-w-0 shadow-[inset_0_2px_0_#ffffff]">
+              <CoinIcon className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+              <span className="font-pixel text-[7px] sm:text-[9px] text-[#182028] truncate">
                 {formatCash(state.cash)}
               </span>
             </div>
 
             <div
-              className={`border-2 border-[#182028] px-1.5 sm:px-2 py-1 flex items-center justify-center gap-1 sm:gap-1.5 min-w-0 shadow-[inset_0_2px_0_#ffffff] ${
+              className={`border-2 border-[#182028] px-1 sm:px-2 py-1 flex items-center justify-center gap-1 sm:gap-1.5 min-w-0 shadow-[inset_0_2px_0_#ffffff] ${
                 powerOverload ? 'bg-[#ffe0e3]' : 'bg-[#f8f7ee]'
               }`}
             >
-              <BoltIcon className="w-5 h-5 shrink-0" />
+              <BoltIcon className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
               <span
-                className={`font-pixel text-[8px] sm:text-[9px] whitespace-nowrap ${
+                className={`font-pixel text-[7px] sm:text-[9px] whitespace-nowrap ${
                   powerOverload ? 'text-[#cc2936]' : 'text-[#182028]'
                 }`}
               >
@@ -597,10 +774,36 @@ export function App() {
 
             <button
               onClick={() => setActiveTab('table')}
-              className="bg-[#f8f7ee] border-2 border-[#182028] px-1.5 sm:px-2 py-1 flex items-center justify-center gap-1 sm:gap-1.5 min-w-0 cursor-pointer shadow-[inset_0_2px_0_#ffffff] hover:bg-[#fff8d6]"
+              title={
+                allElementsCollected
+                  ? 'All 118 Elements Collected!'
+                  : `${state.discovered.length} of ${TOTAL_ELEMENTS} elements collected`
+              }
+              className={`border-2 px-1 sm:px-2 py-1 flex items-center justify-center gap-1 min-w-0 cursor-pointer ${
+                allElementsCollected
+                  ? 'bg-[#2fd657] border-[#0c4a1c] text-[#04240d] shadow-[inset_0_2px_0_#9effb5] hover:bg-[#49e870]'
+                  : 'bg-[#f8f7ee] border-[#182028] text-[#182028] shadow-[inset_0_2px_0_#ffffff] hover:bg-[#fff8d6]'
+              }`}
             >
-              <ElementVialIcon collected className="w-5 h-5 shrink-0" />
-              <span className="font-pixel text-[8px] sm:text-[9px] text-[#182028] truncate">
+              {allElementsCollected ? (
+                <svg
+                  viewBox="0 0 12 12"
+                  shapeRendering="crispEdges"
+                  className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0"
+                  aria-hidden="true"
+                >
+                  <rect x="0" y="0" width="12" height="12" fill="#04240d" />
+                  <rect x="1" y="1" width="10" height="10" fill="#188c34" />
+                  <rect x="2" y="6" width="2" height="2" fill="#ffffff" />
+                  <rect x="4" y="8" width="2" height="2" fill="#ffffff" />
+                  <rect x="6" y="6" width="2" height="2" fill="#ffffff" />
+                  <rect x="8" y="4" width="2" height="2" fill="#ffffff" />
+                  <rect x="9" y="2" width="1" height="2" fill="#ffffff" />
+                </svg>
+              ) : (
+                <ElementVialIcon collected className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+              )}
+              <span className="font-pixel text-[7px] sm:text-[9px] whitespace-nowrap">
                 {state.discovered.length}/{TOTAL_ELEMENTS}
               </span>
             </button>
@@ -634,14 +837,21 @@ export function App() {
 
       {/* Main Scrollable Viewport */}
       <main className="flex-1 w-full max-w-2xl mx-auto px-3 pt-3 pb-28">
-        {state.discovered.length === TOTAL_ELEMENTS && (
-          <div className="mb-3 retro-box p-3 bg-[#d8f5de] text-center">
+        {allElementsCollected && (
+          <div className="mb-3 retro-box p-3 bg-[#d8f5de] text-center space-y-1.5">
             <div className="font-pixel text-xs text-[#0f471e]">
-              ★ ALL 118 ELEMENTS COLLECTED! ★
+              ✓ ★ ALL 118 ELEMENTS COLLECTED! ★
             </div>
-            <p className="text-base text-[#182028] mt-1">
+            <p className="text-base text-[#182028]">
               Grand Chemist of Mendeleev&apos;s Municipal Works — the Periodic Table is complete!
             </p>
+            <button
+              type="button"
+              onClick={startCompletionCelebration}
+              className="retro-btn retro-btn-gold px-3 py-1 text-[7px]"
+            >
+              🎆 REPLAY FIREWORKS &amp; TROPHY
+            </button>
           </div>
         )}
 
@@ -660,15 +870,32 @@ export function App() {
             onGoToRigs={() => {
               setActiveTab('rigs');
             }}
+            onGoToFoundry={handleGoToFoundry}
             onBoostRig={handleBoostRig}
             onSelectRigTarget={handleSelectRigTarget}
             onToggleRigAutoSell={handleToggleRigAutoSell}
             onSetRigAutoSellThreshold={handleSetRigAutoSellThreshold}
+            onEquipRigModule={handleEquipRigModule}
             onLevelUpRig={handleLevelUpRig}
             onBuyRig={handleBuyRig}
             onBuyUpgrade={handleBuyUpgrade}
             onInspectElement={setInspectedSymbol}
             onInspectRequirement={handleInspectRequirement}
+          />
+        )}
+
+        {activeTab === 'town' && (
+          <TownTab
+            state={state}
+            sectionFocus={townSectionFocus}
+            onCraftCompound={handleCraftCompound}
+            onSellCompound={handleSellCompound}
+            onBuildLandmark={handleBuildLandmark}
+            onInspectRequirement={handleInspectRequirement}
+            onGoToRigs={() => {
+              setActiveTab('rigs');
+              retroAudio.playTap();
+            }}
           />
         )}
 
@@ -700,9 +927,9 @@ export function App() {
         )}
       </main>
 
-      {/* Intuitive 5-Tab Physical Folder-Tab Bottom Dock */}
+      {/* Intuitive 6-Tab Physical Folder-Tab Bottom Dock */}
       <nav aria-label="Primary Navigation" className="fixed bottom-0 inset-x-0 z-30 folder-dock">
-        <div className="max-w-2xl mx-auto grid grid-cols-5 gap-1 px-1.5 pt-1 items-end">
+        <div className="max-w-2xl mx-auto grid grid-cols-6 gap-0.5 sm:gap-1 px-1 sm:px-1.5 pt-1 items-end">
           {navTabs.map((tab) => {
             const active = activeTab === tab.id;
             return (
@@ -718,7 +945,7 @@ export function App() {
                 className={`folder-tab ${active ? 'folder-tab-active' : 'folder-tab-inactive'}`}
               >
                 {tab.icon}
-                <span className="font-pixel text-[7px] sm:text-[8px] leading-none tracking-tight">
+                <span className="font-pixel text-[6px] sm:text-[8px] leading-none tracking-tight">
                   {tab.label}
                 </span>
                 {tab.badge > 0 && (
@@ -748,6 +975,16 @@ export function App() {
 
       {offlineReport && (
         <OfflineModal report={offlineReport} onClose={() => setOfflineReport(null)} />
+      )}
+
+      {celebrationPhase && (
+        <CompletionCelebration
+          key={celebrationRunId}
+          state={state}
+          phase={celebrationPhase}
+          onReplayFireworks={startCompletionCelebration}
+          onClose={() => setCelebrationPhase(null)}
+        />
       )}
     </div>
   );
