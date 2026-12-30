@@ -295,6 +295,9 @@ export function generateContract(
   };
 }
 
+export const DEFAULT_NEW_RIG_AUTO_SELL = true;
+export const DEFAULT_NEW_RIG_AUTO_SELL_THRESHOLD = 100;
+
 export function createInitialState(now = Date.now()): GameState {
   const starterRig: OwnedRig = {
     id: 'rig_surface_quarry_1',
@@ -303,8 +306,8 @@ export function createInitialState(now = Date.now()): GameState {
     level: 1,
     targetSymbol: 'Cu',
     progressSec: 0,
-    autoSell: false,
-    autoSellThreshold: 0,
+    autoSell: DEFAULT_NEW_RIG_AUTO_SELL,
+    autoSellThreshold: DEFAULT_NEW_RIG_AUTO_SELL_THRESHOLD,
     lastYield: null,
   };
 
@@ -800,8 +803,8 @@ export function buyNewRig(
     level: 1,
     targetSymbol: chosenTarget,
     progressSec: 0,
-    autoSell: false,
-    autoSellThreshold: 0,
+    autoSell: DEFAULT_NEW_RIG_AUTO_SELL,
+    autoSellThreshold: DEFAULT_NEW_RIG_AUTO_SELL_THRESHOLD,
     lastYield: null,
   };
 
