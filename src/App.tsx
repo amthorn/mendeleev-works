@@ -65,7 +65,12 @@ export function App() {
     initialLoadRef.current.offlineReport
   );
   const [activeTab, setActiveTab] = useState<TabId>('rigs');
-  const [shopFocus, setShopFocus] = useState<{ siteId: SiteId; symbol: string } | null>(null);
+  const [shopFocus, setShopFocus] = useState<{ siteId: SiteId; symbol: string; nonce: number } | null>(
+    null
+  );
+  const [rigFocus, setRigFocus] = useState<{ rigId: string; siteId: SiteId; nonce: number } | null>(
+    null
+  );
   const [inspectedSymbol, setInspectedSymbol] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -445,10 +450,24 @@ export function App() {
 
   const handleJumpToBuyRig = useCallback((siteId: SiteId, symbol: string) => {
     setInspectedSymbol(null);
-    setShopFocus({ siteId, symbol });
+    setShopFocus({ siteId, symbol, nonce: Date.now() });
     setActiveTab('shop');
     retroAudio.playTap();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleJumpToOwnedRig = useCallback((rigId: string, siteId: SiteId) => {
+    setInspectedSymbol(null);
+    setRigFocus({ rigId, siteId, nonce: Date.now() });
+    setActiveTab('rigs');
+    retroAudio.playTap();
+  }, []);
+
+  const handleClearShopFocus = useCallback(() => {
+    setShopFocus(null);
+  }, []);
+
+  const handleClearRigFocus = useCallback(() => {
+    setRigFocus(null);
   }, []);
 
   const handleInspectRequirement = useCallback((symbol: string) => {
@@ -629,7 +648,9 @@ export function App() {
             mode={activeTab}
             state={state}
             shopFocus={shopFocus}
-            onClearShopFocus={() => setShopFocus(null)}
+            rigFocus={rigFocus}
+            onClearShopFocus={handleClearShopFocus}
+            onClearRigFocus={handleClearRigFocus}
             onGoToShop={() => {
               setActiveTab('shop');
               retroAudio.playTap();
@@ -687,6 +708,7 @@ export function App() {
                 key={tab.id}
                 onClick={() => {
                   if (tab.id === 'shop') setShopFocus(null);
+                  if (tab.id === 'rigs') setRigFocus(null);
                   setActiveTab(tab.id);
                   retroAudio.playTap();
                 }}
@@ -716,10 +738,7 @@ export function App() {
           symbol={inspectedSymbol}
           state={state}
           onSell={handleSellElement}
-          onAssignRigToElement={(rigId, sym) => {
-            handleSelectRigTarget(rigId, sym);
-            setInspectedSymbol(null);
-          }}
+          onJumpToOwnedRig={handleJumpToOwnedRig}
           onJumpToBuyRig={handleJumpToBuyRig}
           onClose={() => setInspectedSymbol(null)}
         />
