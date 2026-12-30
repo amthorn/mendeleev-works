@@ -569,7 +569,8 @@ export function getBuyRigCost(siteId: SiteId, ownedCount: number): ResourceCost 
 }
 
 /**
- * Leveling up a rig ONLY increases its mining speed (+35% speed per level) — never unlocks elements.
+ * Leveling up a rig reduces its MW power draw (-12%/lv) and Accelerator heat (-15%/lv),
+ * and unlocks extra Foundry Gear Module slots (2nd slot at Lv.3, 3rd slot at Lv.5).
  * Tier 1 Lv.2 stays at the starter cost, scaling exponentially by both rig tier (1x -> 5x) and rig level.
  */
 export function getRigLevelUpCost(siteId: SiteId, nextLevel: number): ResourceCost {

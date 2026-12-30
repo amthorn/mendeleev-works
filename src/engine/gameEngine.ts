@@ -87,11 +87,73 @@ export function getAcceleratorCoolingPerSec(state: GameState): number {
   );
 }
 
+export const BASE_ACCELERATOR_HEAT_PER_RIG = 1.6;
+
+export function getRigModuleSlotCount(level: number): number {
+  if (level >= 5) return 3;
+  if (level >= 3) return 2;
+  return 1;
+}
+
+/**
+ * Every rig level up reduces its MW power draw by 12% (Lv.1 = 100%, Lv.2 = 88%, Lv.3 = 76%, Lv.4 = 64%, Lv.5 = 52%).
+ */
+export function getRigLevelPowerFactor(level: number): number {
+  return Math.max(0.4, Number((1 - Math.max(0, level - 1) * 0.12).toFixed(2)));
+}
+
+/**
+ * Every Accelerator rig level up reduces its Cyclotron heat generation by 15% (Lv.1 = 100%, Lv.5 = 40%).
+ */
+export function getRigLevelHeatFactor(level: number): number {
+  return Math.max(0.35, Number((1 - Math.max(0, level - 1) * 0.15).toFixed(2)));
+}
+
+export function getRigModules(
+  rig: Pick<OwnedRig, 'level' | 'moduleId' | 'modules'>
+): (CompoundId | null)[] {
+  const slotCount = getRigModuleSlotCount(rig.level);
+  const slots: (CompoundId | null)[] = Array.from({ length: slotCount }, () => null);
+  if (Array.isArray(rig.modules)) {
+    for (let i = 0; i < Math.min(slotCount, rig.modules.length); i++) {
+      const m = rig.modules[i];
+      if (m && m in COMPOUND_BY_ID) {
+        slots[i] = m;
+      }
+    }
+  } else if (rig.moduleId && rig.moduleId in COMPOUND_BY_ID) {
+    slots[0] = rig.moduleId;
+  }
+  return slots;
+}
+
+export function getRigActiveModules(
+  rig: Pick<OwnedRig, 'level' | 'moduleId' | 'modules'>
+): CompoundId[] {
+  return getRigModules(rig).filter((m): m is CompoundId => m !== null);
+}
+
+export function getRigHeatGenForLevel(
+  state: GameState,
+  siteId: SiteId,
+  level: number
+): number {
+  if (!isAcceleratorSite(siteId)) return 0;
+  return BASE_ACCELERATOR_HEAT_PER_RIG * getRigLevelHeatFactor(level) * getAcceleratorHeatFactor(state);
+}
+
+export function getRigHeatGenPerSec(state: GameState, rig: OwnedRig): number {
+  return getRigHeatGenForLevel(state, rig.siteId, rig.level);
+}
+
 export function getAcceleratorHeatGenPerSec(state: GameState): number {
-  const accelRigs = state.rigs.filter((r) => isAcceleratorSite(r.siteId));
-  if (accelRigs.length === 0) return 0;
-  const raw = accelRigs.reduce((sum, r) => sum + 1.2 + r.level * 0.35, 0);
-  return raw * getAcceleratorHeatFactor(state);
+  let total = 0;
+  for (const r of state.rigs) {
+    if (isAcceleratorSite(r.siteId)) {
+      total += getRigHeatGenPerSec(state, r);
+    }
+  }
+  return total;
 }
 
 export function getLandmarkRigCostMultiplier(state: GameState): number {
@@ -102,19 +164,31 @@ export function getMarketMaxMultiplier(state: GameState): number {
   return hasLandmark(state, 'optic_spire') ? 1.85 : 1.6;
 }
 
-export function getRigModuleSpeedMultiplier(moduleId?: CompoundId | null): number {
-  if (!moduleId) return 1;
-  return 1 + (COMPOUND_BY_ID[moduleId]?.moduleEffect.speedBonus ?? 0);
+export function getRigModulesSpeedMultiplier(modules?: (CompoundId | null)[]): number {
+  if (!modules || modules.length === 0) return 1;
+  let bonus = 0;
+  for (const m of modules) {
+    if (m) bonus += COMPOUND_BY_ID[m]?.moduleEffect.speedBonus ?? 0;
+  }
+  return 1 + bonus;
 }
 
-export function getRigModulePowerFactor(moduleId?: CompoundId | null): number {
-  if (!moduleId) return 1;
-  return Math.max(0.4, 1 - (COMPOUND_BY_ID[moduleId]?.moduleEffect.powerSavings ?? 0));
+export function getRigModulesPowerFactor(modules?: (CompoundId | null)[]): number {
+  if (!modules || modules.length === 0) return 1;
+  let savings = 0;
+  for (const m of modules) {
+    if (m) savings += COMPOUND_BY_ID[m]?.moduleEffect.powerSavings ?? 0;
+  }
+  return Math.max(0.25, 1 - savings);
 }
 
-export function getRigModuleAutoSellMultiplier(moduleId?: CompoundId | null): number {
-  if (!moduleId) return 1;
-  return 1 + (COMPOUND_BY_ID[moduleId]?.moduleEffect.autoSellBonus ?? 0);
+export function getRigModulesAutoSellMultiplier(modules?: (CompoundId | null)[]): number {
+  if (!modules || modules.length === 0) return 1;
+  let bonus = 0;
+  for (const m of modules) {
+    if (m) bonus += COMPOUND_BY_ID[m]?.moduleEffect.autoSellBonus ?? 0;
+  }
+  return 1 + bonus;
 }
 
 export function getEffectiveBuyRigCost(
@@ -178,14 +252,10 @@ export function getMaxCraftableCompound(state: GameState, compoundId: CompoundId
 
 /**
  * Every rig type has at most 4 compatible elements, all available immediately from Level 1.
- * Upgrading a rig ONLY makes it mine faster — it never locks/unlocks elements.
+ * Upgrading a rig improves MW/heat efficiency and unlocks extra Foundry module slots at Lv.3 & Lv.5.
  */
 export function getCompatibleElements(siteId: SiteId): ElementDef[] {
   return ELEMENTS_BY_SITE[siteId] ?? [];
-}
-
-export function getRigLevelSpeedMultiplier(level: number): number {
-  return Number((1 + Math.max(0, level - 1) * 0.35).toFixed(2));
 }
 
 export function getRigsBySite(state: GameState, siteId: SiteId): OwnedRig[] {
@@ -211,14 +281,23 @@ export function getTransmissionSavingsFactor(state: GameState): number {
   return 1 - Math.min(0.42, state.upgrades.transmission * 0.07);
 }
 
-export function getRigPowerMW(state: GameState, rig: OwnedRig): number {
-  const site = SITE_BY_ID[rig.siteId];
-  const raw = site.basePowerMW + (rig.level - 1) * site.powerPerLevelMW;
+export function getRigPowerMWForLevel(
+  state: GameState,
+  siteId: SiteId,
+  level: number,
+  modules?: (CompoundId | null)[]
+): number {
+  const site = SITE_BY_ID[siteId];
   const factor =
+    getRigLevelPowerFactor(level) *
     getTransmissionSavingsFactor(state) *
     getLandmarkPowerSavingsFactor(state) *
-    getRigModulePowerFactor(rig.moduleId);
-  return Math.max(1, Math.round(raw * factor));
+    getRigModulesPowerFactor(modules);
+  return Math.max(1, Math.round(site.basePowerMW * factor));
+}
+
+export function getRigPowerMW(state: GameState, rig: OwnedRig): number {
+  return getRigPowerMWForLevel(state, rig.siteId, rig.level, getRigActiveModules(rig));
 }
 
 export function getUsedPowerMW(state: GameState): number {
@@ -266,21 +345,20 @@ export const MINING_PACE_MULTIPLIER = 10;
 export function getRigCycleSecForElement(
   state: GameState,
   siteId: SiteId,
-  level: number,
+  _level: number,
   symbol: string,
-  moduleId?: CompoundId | null
+  modules?: (CompoundId | null)[]
 ): number {
   const site = SITE_BY_ID[siteId];
   const drillFactor = Math.max(0.45, 1 - state.upgrades.drills * 0.09);
-  const levelSpeed = getRigLevelSpeedMultiplier(level);
   const elementFactor = getElementCycleFactor(symbol);
   const powerEff = getPowerEfficiency(state);
   const landmarkSpeed = getLandmarkGlobalSpeedMultiplier(state);
-  const moduleSpeed = getRigModuleSpeedMultiplier(moduleId);
+  const moduleSpeed = getRigModulesSpeedMultiplier(modules);
   return Math.max(
-    3.5,
+    3.0,
     (site.baseCycleSec * MINING_PACE_MULTIPLIER * elementFactor * drillFactor) /
-      (levelSpeed * powerEff * landmarkSpeed * moduleSpeed)
+      (powerEff * landmarkSpeed * moduleSpeed)
   );
 }
 
@@ -304,15 +382,21 @@ export function getElementMiningRatePerMin(
   siteId: SiteId,
   level: number,
   symbol: string,
-  moduleId?: CompoundId | null
+  modules?: (CompoundId | null)[]
 ): number {
-  const cycleSec = getRigCycleSecForElement(state, siteId, level, symbol, moduleId);
+  const cycleSec = getRigCycleSecForElement(state, siteId, level, symbol, modules);
   const avgYield = getExpectedYieldPerCycle(state, siteId);
   return (60 / cycleSec) * avgYield;
 }
 
 export function getRigCycleSec(state: GameState, rig: OwnedRig): number {
-  return getRigCycleSecForElement(state, rig.siteId, rig.level, rig.targetSymbol, rig.moduleId);
+  return getRigCycleSecForElement(
+    state,
+    rig.siteId,
+    rig.level,
+    rig.targetSymbol,
+    getRigActiveModules(rig)
+  );
 }
 
 export function getElementMarketPrice(state: GameState, symbol: string): number {
@@ -330,7 +414,13 @@ export function getCombinedMiningRatePerMin(state: GameState, symbol: string): n
   for (const rig of state.rigs) {
     if (rig.targetSymbol !== symbol) continue;
     if (isAcceleratorSite(rig.siteId) && state.acceleratorOverheated) continue;
-    total += getElementMiningRatePerMin(state, rig.siteId, rig.level, symbol, rig.moduleId);
+    total += getElementMiningRatePerMin(
+      state,
+      rig.siteId,
+      rig.level,
+      symbol,
+      getRigActiveModules(rig)
+    );
   }
   return total;
 }
@@ -535,6 +625,7 @@ export function createInitialState(now = Date.now()): GameState {
     autoSell: DEFAULT_NEW_RIG_AUTO_SELL,
     autoSellThreshold: DEFAULT_NEW_RIG_AUTO_SELL_THRESHOLD,
     moduleId: null,
+    modules: [null],
     lastYield: null,
   };
 
@@ -700,7 +791,7 @@ function splitRigHarvestForAutoSell(
   const toStore = Math.min(amount, needed);
   const toSell = amount - toStore;
   const price = unitPriceOverride ?? getElementMarketPrice(state, symbol);
-  const moduleMult = getRigModuleAutoSellMultiplier(rig.moduleId);
+  const moduleMult = getRigModulesAutoSellMultiplier(getRigActiveModules(rig));
   const cashEarned = toSell > 0 ? Math.max(1, Math.round(price * toSell * moduleMult)) : 0;
   return { toStore, toSell, cashEarned };
 }
@@ -1058,6 +1149,7 @@ export function buyNewRig(
     autoSell: DEFAULT_NEW_RIG_AUTO_SELL,
     autoSellThreshold: DEFAULT_NEW_RIG_AUTO_SELL_THRESHOLD,
     moduleId: null,
+    modules: [null],
     lastYield: null,
   };
 
@@ -1084,7 +1176,16 @@ export function levelUpRig(state: GameState, rigId: string): GameState | null {
   const paid = deductCost(state, cost);
   return {
     ...paid,
-    rigs: paid.rigs.map((r) => (r.id === rigId ? { ...r, level: nextLevel } : r)),
+    rigs: paid.rigs.map((r) => {
+      if (r.id !== rigId) return r;
+      const upgraded = { ...r, level: nextLevel };
+      const resizedModules = getRigModules(upgraded);
+      return {
+        ...upgraded,
+        modules: resizedModules,
+        moduleId: resizedModules[0] ?? null,
+      };
+    }),
   };
 }
 
@@ -1151,11 +1252,16 @@ export function sellCompound(
 export function equipRigModule(
   state: GameState,
   rigId: string,
+  slotIndex: number,
   moduleId: CompoundId | null
 ): GameState | null {
   const rig = state.rigs.find((r) => r.id === rigId);
   if (!rig) return null;
-  const current = rig.moduleId ?? null;
+  const slotCount = getRigModuleSlotCount(rig.level);
+  if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= slotCount) return null;
+
+  const slots = getRigModules(rig);
+  const current = slots[slotIndex] ?? null;
   if (current === moduleId) return state;
 
   const nextCompounds: Partial<Record<CompoundId, number>> = { ...(state.compounds ?? {}) };
@@ -1172,10 +1278,17 @@ export function equipRigModule(
     nextCompounds[current] = (nextCompounds[current] ?? 0) + 1;
   }
 
+  const nextSlots = [...slots];
+  nextSlots[slotIndex] = moduleId;
+
   return {
     ...state,
     compounds: nextCompounds,
-    rigs: state.rigs.map((r) => (r.id === rigId ? { ...r, moduleId } : r)),
+    rigs: state.rigs.map((r) =>
+      r.id === rigId
+        ? { ...r, modules: nextSlots, moduleId: nextSlots[0] ?? null }
+        : r
+    ),
   };
 }
 
@@ -1604,10 +1717,18 @@ export function parseAndValidateSave(raw: string): GameState | null {
             ? r.targetSymbol
             : compatible[0]?.symbol ?? def.defaultTarget;
 
-        const validModuleId =
-          typeof r.moduleId === 'string' && r.moduleId in COMPOUND_BY_ID
-            ? (r.moduleId as CompoundId)
-            : null;
+        const slotCount = getRigModuleSlotCount(level);
+        const validModules: (CompoundId | null)[] = Array.from({ length: slotCount }, () => null);
+        if (Array.isArray(r.modules)) {
+          for (let i = 0; i < Math.min(slotCount, r.modules.length); i++) {
+            const m = r.modules[i];
+            if (typeof m === 'string' && m in COMPOUND_BY_ID) {
+              validModules[i] = m as CompoundId;
+            }
+          }
+        } else if (typeof r.moduleId === 'string' && r.moduleId in COMPOUND_BY_ID) {
+          validModules[0] = r.moduleId as CompoundId;
+        }
 
         validRigs.push({
           id: typeof r.id === 'string' ? r.id : `rig_${resolved}_${count}`,
@@ -1621,7 +1742,8 @@ export function parseAndValidateSave(raw: string): GameState | null {
             0,
             Math.min(999_999, Math.floor(Number(r.autoSellThreshold) || 0))
           ),
-          moduleId: validModuleId,
+          moduleId: validModules[0] ?? null,
+          modules: validModules,
           lastYield: null,
         });
       }
@@ -1646,6 +1768,7 @@ export function parseAndValidateSave(raw: string): GameState | null {
           autoSell: false,
           autoSellThreshold: 0,
           moduleId: null,
+          modules: Array.from({ length: getRigModuleSlotCount(level) }, () => null),
           lastYield: null,
         });
       }
