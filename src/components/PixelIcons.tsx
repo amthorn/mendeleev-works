@@ -5,67 +5,51 @@ interface IconProps {
   className?: string;
 }
 
-/** 32-bit Brass Municipal Dollar Coin */
-export function CoinIcon({ className = 'w-4 h-4' }: IconProps) {
+const HUD_ICON_COLS = 4;
+const HUD_SHEET_URL = '/sprites/hud-icons.png?v=px3';
+
+function HudSprite({ col, className }: { col: number; className: string }) {
   return (
-    <svg viewBox="0 0 16 16" shapeRendering="crispEdges" className={className} aria-hidden="true">
-      <rect x="4" y="1" width="8" height="14" fill="#182028" />
-      <rect x="2" y="3" width="12" height="10" fill="#182028" />
-      <rect x="1" y="5" width="14" height="6" fill="#182028" />
-      <rect x="4" y="2" width="8" height="12" fill="#e5ac24" />
-      <rect x="3" y="3" width="10" height="10" fill="#f7ce46" />
-      <rect x="2" y="5" width="12" height="6" fill="#f7ce46" />
-      <rect x="4" y="3" width="4" height="2" fill="#fff6b8" />
-      <rect x="7" y="3" width="2" height="10" fill="#8c5608" />
-      <rect x="5" y="4" width="6" height="2" fill="#8c5608" />
-      <rect x="5" y="6" width="2" height="2" fill="#8c5608" />
-      <rect x="6" y="7" width="4" height="2" fill="#8c5608" />
-      <rect x="9" y="8" width="2" height="2" fill="#8c5608" />
-      <rect x="5" y="10" width="6" height="2" fill="#8c5608" />
-    </svg>
+    <span
+      className={`relative inline-block overflow-hidden select-none align-middle ${className}`}
+      aria-hidden="true"
+    >
+      <img
+        src={HUD_SHEET_URL}
+        alt=""
+        draggable={false}
+        style={{
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          width: `${HUD_ICON_COLS * 100}%`,
+          height: '100%',
+          maxWidth: 'none',
+          display: 'block',
+          imageRendering: 'pixelated',
+          transform: `translateX(${-(col * 100) / HUD_ICON_COLS}%)`,
+        }}
+      />
+    </span>
   );
 }
 
-/** 32-bit High-Voltage Grid Bolt */
-export function BoltIcon({ className = 'w-4 h-4' }: IconProps) {
-  return (
-    <svg viewBox="0 0 16 16" shapeRendering="crispEdges" className={className} aria-hidden="true">
-      <rect x="7" y="0" width="6" height="3" fill="#182028" />
-      <rect x="5" y="2" width="6" height="4" fill="#182028" />
-      <rect x="2" y="5" width="12" height="5" fill="#182028" />
-      <rect x="5" y="9" width="7" height="4" fill="#182028" />
-      <rect x="3" y="12" width="6" height="4" fill="#182028" />
-      <rect x="8" y="1" width="4" height="2" fill="#fff59d" />
-      <rect x="6" y="3" width="4" height="3" fill="#ffe047" />
-      <rect x="3" y="6" width="10" height="3" fill="#f5b822" />
-      <rect x="4" y="6" width="5" height="1" fill="#fff9c4" />
-      <rect x="6" y="9" width="5" height="3" fill="#e59a16" />
-      <rect x="4" y="12" width="4" height="3" fill="#cc7b0c" />
-    </svg>
-  );
+/** 32x32 Pixel-Art Gold Municipal Dollar Coin */
+export function CoinIcon({ className = 'w-5 h-5' }: IconProps) {
+  return <HudSprite col={0} className={className} />;
 }
 
-/** 32-bit Glass Elemental Reagent Flask */
+/** 32x32 Pixel-Art High-Voltage Grid Lightning Bolt */
+export function BoltIcon({ className = 'w-5 h-5' }: IconProps) {
+  return <HudSprite col={1} className={className} />;
+}
+
+/** 32x32 Pixel-Art Conical Erlenmeyer Elemental Flask */
 export function ElementVialIcon({
   collected = true,
-  className = 'w-4 h-4',
+  className = 'w-5 h-5',
 }: IconProps & { collected?: boolean }) {
-  return (
-    <svg viewBox="0 0 16 16" shapeRendering="crispEdges" className={className} aria-hidden="true">
-      <rect x="5" y="1" width="6" height="3" fill="#182028" />
-      <rect x="6" y="4" width="4" height="3" fill="#182028" />
-      <rect x="4" y="6" width="8" height="3" fill="#182028" />
-      <rect x="2" y="8" width="12" height="6" fill="#182028" />
-      <rect x="3" y="14" width="10" height="2" fill="#182028" />
-      <rect x="6" y="2" width="4" height="1" fill="#d9e4f0" />
-      <rect x="7" y="3" width="2" height="4" fill="#c2d4e8" />
-      <rect x="5" y="7" width="6" height="2" fill="#d9e4f0" />
-      <rect x="3" y="9" width="10" height="4" fill={collected ? '#34b852' : '#4a5a6b'} />
-      <rect x="4" y="13" width="8" height="2" fill={collected ? '#218a3a' : '#354250'} />
-      <rect x="4" y="9" width="2" height="3" fill={collected ? '#8ef7a3' : '#74879c'} />
-      <rect x="9" y="10" width="2" height="2" fill={collected ? '#c7ffd2' : '#617487'} />
-    </svg>
-  );
+  return <HudSprite col={collected ? 2 : 3} className={className} />;
 }
 
 /** 32-bit Speaker Icon */
