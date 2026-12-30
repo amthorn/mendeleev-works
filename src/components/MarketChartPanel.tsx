@@ -6,6 +6,7 @@ import {
 } from '../engine/gameEngine';
 import type { ElementHistoryPoint, GameState } from '../types/game';
 import { formatCash, formatCount } from '../utils/format';
+import { telemetry } from '../utils/telemetry';
 
 export type MarketChartMetric = 'price' | 'rate' | 'stock';
 
@@ -200,6 +201,7 @@ export function MarketChartPanel({
 
   const handleSelectFromDropdown = useCallback(
     (sym: string) => {
+      telemetry.logUserAction('market_chart_element_change', { symbol: sym, source: 'dropdown' });
       onSelectSymbol(sym);
       setActiveIdx(null);
     },
@@ -354,6 +356,9 @@ export function MarketChartPanel({
               role="tab"
               aria-selected={active}
               onClick={() => {
+                if (m !== metric) {
+                  telemetry.logUserAction('market_chart_metric_change', { from: metric, to: m, symbol: effectiveSymbol });
+                }
                 setMetric(m);
                 setActiveIdx(null);
               }}

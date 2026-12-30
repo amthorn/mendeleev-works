@@ -66,6 +66,7 @@ import type {
 } from './types/game';
 import { retroAudio } from './utils/audio';
 import { formatCash } from './utils/format';
+import { telemetry } from './utils/telemetry';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -104,6 +105,65 @@ export function App() {
 
   const stateRef = useRef(state);
   stateRef.current = state;
+  const activeTabRef = useRef<TabId>(activeTab);
+  activeTabRef.current = activeTab;
+  const prevOverheatedRef = useRef<boolean>(initialLoadRef.current.state.acceleratorOverheated);
+  const prevPowerOverloadRef = useRef<boolean>(
+    getUsedPowerMW(initialLoadRef.current.state) > getMaxPowerMW(initialLoadRef.current.state)
+  );
+
+  // Initialize Cloud Logging telemetry client, session_start log, and 60s progression heartbeat
+  useEffect(() => {
+    const cleanup = telemetry.init(() => stateRef.current);
+    telemetry.logLifecycle(
+      'session_start',
+      {
+        hadOfflineReport: Boolean(initialLoadRef.current?.offlineReport),
+        offlineElapsedSec: initialLoadRef.current?.offlineReport?.elapsedSec ?? 0,
+      },
+      stateRef.current
+    );
+
+    const heartbeat = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        telemetry.logDebug(
+          'session_heartbeat',
+          { activeTab: activeTabRef.current },
+          stateRef.current
+        );
+      }
+    }, 60_000);
+
+    return () => {
+      window.clearInterval(heartbeat);
+      cleanup();
+    };
+  }, []);
+
+  // Log power overload and accelerator overheat state transitions as debug warnings
+  useEffect(() => {
+    const overheated = Boolean(state.acceleratorOverheated);
+    if (overheated !== prevOverheatedRef.current) {
+      prevOverheatedRef.current = overheated;
+      telemetry.logDebug(
+        overheated ? 'accelerator_overheat_start' : 'accelerator_overheat_recovered',
+        { acceleratorHeat: Math.round(state.acceleratorHeat) },
+        state,
+        overheated ? 'WARNING' : 'DEBUG'
+      );
+    }
+
+    const overloaded = getUsedPowerMW(state) > getMaxPowerMW(state);
+    if (overloaded !== prevPowerOverloadRef.current) {
+      prevPowerOverloadRef.current = overloaded;
+      telemetry.logDebug(
+        overloaded ? 'power_overload_entered' : 'power_overload_cleared',
+        { usedMW: getUsedPowerMW(state), maxMW: getMaxPowerMW(state) },
+        state,
+        overloaded ? 'WARNING' : 'DEBUG'
+      );
+    }
+  }, [state]);
 
   useEffect(() => {
     retroAudio.setEnabled(state.soundEnabled);
@@ -127,9 +187,14 @@ export function App() {
   }, []);
 
   const announceDiscoveries = useCallback(
-    (symbols: string[], totalCount: number, bonusCash: number) => {
+    (symbols: string[], totalCount: number, bonusCash: number, source = 'mining') => {
       if (symbols.length === 0) return;
       retroAudio.playDiscovery();
+      telemetry.logUserAction(
+        'element_discovered',
+        { symbols, count: symbols.length, totalDiscovered: totalCount, bonusCash, source },
+        stateRef.current
+      );
       const first = ELEMENT_BY_SYMBOL[symbols[0]];
       const extra = symbols.length > 1 ? ` (+${symbols.length - 1} more)` : '';
       const bonusLabel = bonusCash > 0 ? `+${formatCash(bonusCash)} Discovery Bonus • ` : '';
@@ -157,6 +222,20 @@ export function App() {
         setState(nextState);
         saveGameState(nextState);
 
+        if (report) {
+          telemetry.logLifecycle(
+            'offline_catchup',
+            {
+              elapsedSec: report.elapsedSec,
+              totalItems: report.totalItems,
+              totalCashEarned: report.totalCashEarned,
+              newDiscoveries: report.newDiscoveries,
+              shouldShowSummary: report.shouldShowSummary,
+            },
+            nextState
+          );
+        }
+
         if (report?.shouldShowSummary) {
           setOfflineReport((prev) => (prev ? mergeOfflineReports(prev, report) : report));
           if (report.newDiscoveries.length > 0) retroAudio.playDiscovery();
@@ -165,7 +244,8 @@ export function App() {
           announceDiscoveries(
             report.newDiscoveries,
             nextState.discovered.length,
-            report.discoveryBonusEarned
+            report.discoveryBonusEarned,
+            'offline'
           );
         }
         return;
@@ -180,7 +260,8 @@ export function App() {
         announceDiscoveries(
           res.newDiscoveries,
           res.nextState.discovered.length,
-          res.discoveryBonusEarned
+          res.discoveryBonusEarned,
+          'tick'
         );
       }
     };
@@ -231,11 +312,24 @@ export function App() {
       const res = boostRig(stateRef.current, rigId);
       if (res.insufficientCash) {
         retroAudio.playError();
+        telemetry.logDebug('action_rejected', { action: 'boost_rig', reason: 'insufficient_cash', rigId, siteId: rig?.siteId }, stateRef.current);
         return;
       }
       stateRef.current = res.nextState;
       setState(res.nextState);
       saveGameState(res.nextState);
+
+      telemetry.logUserAction(
+        wasOverheated ? 'vent_accelerator_heat' : 'boost_rig',
+        {
+          siteId: rig?.siteId,
+          targetSymbol: rig?.targetSymbol,
+          level: rig?.level,
+          costPaid: res.costPaid,
+          harvested: res.harvestedRigIds.length > 0,
+        },
+        res.nextState
+      );
 
       if (wasOverheated) {
         retroAudio.playVent();
@@ -243,7 +337,8 @@ export function App() {
         announceDiscoveries(
           res.newDiscoveries,
           res.nextState.discovered.length,
-          res.discoveryBonusEarned
+          res.discoveryBonusEarned,
+          'boost'
         );
       } else if (res.autoSoldCash > 0) {
         retroAudio.playCash();
@@ -258,6 +353,7 @@ export function App() {
 
   const handleSelectRigTarget = useCallback(
     (rigId: string, symbol: string) => {
+      const prevRig = stateRef.current.rigs.find((r) => r.id === rigId);
       const next = setRigTargetElement(stateRef.current, rigId, symbol);
       if (!next) {
         retroAudio.playError();
@@ -270,6 +366,11 @@ export function App() {
       const rig = next.rigs.find((r) => r.id === rigId);
       const el = ELEMENT_BY_SYMBOL[symbol];
       if (rig && el) {
+        telemetry.logUserAction(
+          'select_rig_target',
+          { siteId: rig.siteId, rigNumber: rig.rigNumber, from: prevRig?.targetSymbol, to: symbol },
+          next
+        );
         const site = SITE_BY_ID[rig.siteId];
         pushToast({
           kind: 'info',
@@ -293,6 +394,17 @@ export function App() {
       saveGameState(next);
       const rig = next.rigs.find((r) => r.id === rigId);
       if (rig) {
+        telemetry.logUserAction(
+          'toggle_rig_auto_sell',
+          {
+            siteId: rig.siteId,
+            rigNumber: rig.rigNumber,
+            targetSymbol: rig.targetSymbol,
+            autoSell: Boolean(rig.autoSell),
+            threshold: Math.max(0, Math.floor(rig.autoSellThreshold ?? 0)),
+          },
+          next
+        );
         if (rig.autoSell) retroAudio.playCash();
         else retroAudio.playTap();
         const site = SITE_BY_ID[rig.siteId];
@@ -317,6 +429,14 @@ export function App() {
     stateRef.current = next;
     setState(next);
     saveGameState(next);
+    const rig = next.rigs.find((r) => r.id === rigId);
+    if (rig) {
+      telemetry.logUserAction(
+        'set_rig_auto_sell_threshold',
+        { siteId: rig.siteId, rigNumber: rig.rigNumber, targetSymbol: rig.targetSymbol, threshold },
+        next
+      );
+    }
   }, []);
 
   const handleLevelUpRig = useCallback(
@@ -324,13 +444,20 @@ export function App() {
       const next = levelUpRig(stateRef.current, rigId);
       if (!next) {
         retroAudio.playError();
+        telemetry.logDebug('action_rejected', { action: 'level_up_rig', rigId }, stateRef.current);
         return;
       }
+      stateRef.current = next;
       setState(next);
       saveGameState(next);
       retroAudio.playUpgrade();
       const rig = next.rigs.find((r) => r.id === rigId);
       if (rig) {
+        telemetry.logUserAction(
+          'level_up_rig',
+          { siteId: rig.siteId, rigNumber: rig.rigNumber, newLevel: rig.level, targetSymbol: rig.targetSymbol },
+          next
+        );
         const site = SITE_BY_ID[rig.siteId];
         const speedMult = getRigLevelSpeedMultiplier(rig.level);
         pushToast({
@@ -348,11 +475,18 @@ export function App() {
       const res = buyNewRig(stateRef.current, siteId, initialTarget);
       if (!res) {
         retroAudio.playError();
+        telemetry.logDebug('action_rejected', { action: 'buy_rig', siteId, initialTarget }, stateRef.current);
         return;
       }
+      stateRef.current = res.nextState;
       setState(res.nextState);
       saveGameState(res.nextState);
       retroAudio.playUpgrade();
+      telemetry.logUserAction(
+        'buy_rig',
+        { siteId, targetSymbol: res.newRig.targetSymbol, rigNumber: res.newRig.rigNumber },
+        res.nextState
+      );
       const site = SITE_BY_ID[siteId];
       pushToast({
         kind: 'upgrade',
@@ -368,16 +502,20 @@ export function App() {
       const next = purchaseUpgrade(stateRef.current, upgradeId);
       if (!next) {
         retroAudio.playError();
+        telemetry.logDebug('action_rejected', { action: 'buy_upgrade', upgradeId }, stateRef.current);
         return;
       }
+      stateRef.current = next;
       setState(next);
       saveGameState(next);
       retroAudio.playUpgrade();
+      const newLevel = next.upgrades[upgradeId];
+      telemetry.logUserAction('buy_upgrade', { upgradeId, newLevel }, next);
       const def = UPGRADE_BY_ID[upgradeId];
       pushToast({
         kind: 'upgrade',
-        title: `${def.name} Lv.${next.upgrades[upgradeId]}`,
-        subtitle: def.effectSummary(next.upgrades[upgradeId]),
+        title: `${def.name} Lv.${newLevel}`,
+        subtitle: def.effectSummary(newLevel),
       });
     },
     [pushToast]
@@ -390,9 +528,15 @@ export function App() {
         retroAudio.playError();
         return;
       }
+      stateRef.current = res.nextState;
       setState(res.nextState);
       saveGameState(res.nextState);
       retroAudio.playCash();
+      telemetry.logUserAction(
+        'sell_element',
+        { symbol, qty: res.sold, earned: res.earned },
+        res.nextState
+      );
       pushToast({
         kind: 'cash',
         title: `Sold ${res.sold} ${symbol} for ${formatCash(res.earned)}`,
@@ -403,14 +547,25 @@ export function App() {
 
   const handleCompleteContract = useCallback(
     (contractId: string) => {
+      const contract = stateRef.current.contracts.find((c) => c.id === contractId);
       const res = completeContract(stateRef.current, contractId);
       if (!res) {
         retroAudio.playError();
         return;
       }
+      stateRef.current = res.nextState;
       setState(res.nextState);
       saveGameState(res.nextState);
       retroAudio.playContract();
+      telemetry.logUserAction(
+        'complete_contract',
+        {
+          title: contract?.title,
+          cashEarned: res.cashEarned,
+          repEarned: res.repEarned,
+        },
+        res.nextState
+      );
       pushToast({
         kind: 'cash',
         title: `Contract Delivered! +${formatCash(res.cashEarned)}`,
@@ -426,6 +581,7 @@ export function App() {
       retroAudio.setEnabled(next.soundEnabled);
       if (next.soundEnabled) retroAudio.playTap();
       saveGameState(next);
+      telemetry.logUserAction('toggle_sound', { enabled: next.soundEnabled }, next);
       return next;
     });
   }, []);
@@ -434,6 +590,7 @@ export function App() {
     setState((prev) => {
       const next = { ...prev, scanlinesEnabled: !prev.scanlinesEnabled };
       saveGameState(next);
+      telemetry.logUserAction('toggle_scanlines', { enabled: next.scanlinesEnabled }, next);
       return next;
     });
   }, []);
@@ -442,22 +599,27 @@ export function App() {
     const parsed = parseAndValidateSave(rawJson);
     if (!parsed) {
       retroAudio.playError();
+      telemetry.logDebug('save_import_failed', { length: rawJson.length }, stateRef.current, 'WARNING');
       return false;
     }
     const refreshed = { ...parsed, lastTickAt: Date.now() };
+    stateRef.current = refreshed;
     setState(refreshed);
     saveGameState(refreshed);
     retroAudio.playUpgrade();
+    telemetry.logUserAction('save_import', { discovered: refreshed.discovered.length, rigs: refreshed.rigs.length }, refreshed);
     return true;
   }, []);
 
   const handleResetSave = useCallback(() => {
+    telemetry.logUserAction('save_reset', undefined, stateRef.current);
     try {
       localStorage.removeItem(SAVE_STORAGE_KEY);
     } catch {
       // ignore
     }
     const fresh = createInitialState(Date.now());
+    stateRef.current = fresh;
     setState(fresh);
     saveGameState(fresh);
     setOfflineReport(null);
@@ -469,12 +631,14 @@ export function App() {
     if (!installPrompt) return;
     await installPrompt.prompt();
     const choice = await installPrompt.userChoice;
+    telemetry.logUserAction('pwa_install_result', { outcome: choice.outcome }, stateRef.current);
     if (choice.outcome === 'accepted') {
       setInstallPrompt(null);
     }
   }, [installPrompt]);
 
   const handleJumpToBuyRig = useCallback((siteId: SiteId, symbol: string) => {
+    telemetry.logUserAction('jump_to_buy_rig', { siteId, symbol }, stateRef.current);
     setInspectedSymbol(null);
     setShopFocus({ siteId, symbol, nonce: Date.now() });
     setActiveTab('shop');
@@ -482,6 +646,7 @@ export function App() {
   }, []);
 
   const handleJumpToOwnedRig = useCallback((rigId: string, siteId: SiteId) => {
+    telemetry.logUserAction('jump_to_owned_rig', { siteId }, stateRef.current);
     setInspectedSymbol(null);
     setRigFocus({ rigId, siteId, nonce: Date.now() });
     setActiveTab('rigs');
@@ -496,13 +661,20 @@ export function App() {
     setRigFocus(null);
   }, []);
 
+  const handleInspectElement = useCallback((symbol: string) => {
+    telemetry.logUserAction('inspect_element', { symbol }, stateRef.current);
+    setInspectedSymbol(symbol);
+  }, []);
+
   const handleInspectRequirement = useCallback((symbol: string) => {
+    telemetry.logUserAction('inspect_requirement', { symbol }, stateRef.current);
     setActiveTab('table');
     setInspectedSymbol(symbol);
     retroAudio.playTap();
   }, []);
 
   const handleGoToFoundry = useCallback(() => {
+    telemetry.logUserAction('jump_to_foundry', undefined, stateRef.current);
     setTownSectionFocus({ section: 'foundry', nonce: Date.now() });
     setActiveTab('town');
     retroAudio.playTap();
@@ -513,12 +685,14 @@ export function App() {
       const res = craftCompound(stateRef.current, compoundId, qty);
       if (!res) {
         retroAudio.playError();
+        telemetry.logDebug('action_rejected', { action: 'craft_compound', compoundId, qty }, stateRef.current);
         return;
       }
       stateRef.current = res.nextState;
       setState(res.nextState);
       saveGameState(res.nextState);
       retroAudio.playCraft();
+      telemetry.logUserAction('craft_compound', { compoundId, qty: res.crafted }, res.nextState);
       const def = COMPOUND_BY_ID[compoundId];
       pushToast({
         kind: 'upgrade',
@@ -540,6 +714,11 @@ export function App() {
       setState(res.nextState);
       saveGameState(res.nextState);
       retroAudio.playCash();
+      telemetry.logUserAction(
+        'sell_compound',
+        { compoundId, qty: res.sold, earned: res.earned },
+        res.nextState
+      );
       const def = COMPOUND_BY_ID[compoundId];
       pushToast({
         kind: 'cash',
@@ -555,6 +734,7 @@ export function App() {
       const next = equipRigModule(stateRef.current, rigId, moduleId);
       if (!next) {
         retroAudio.playError();
+        telemetry.logDebug('action_rejected', { action: 'equip_rig_module', rigId, moduleId }, stateRef.current);
         return;
       }
       stateRef.current = next;
@@ -563,6 +743,11 @@ export function App() {
       retroAudio.playUpgrade();
       const rig = next.rigs.find((r) => r.id === rigId);
       if (rig) {
+        telemetry.logUserAction(
+          moduleId ? 'equip_rig_module' : 'unequip_rig_module',
+          { siteId: rig.siteId, rigNumber: rig.rigNumber, moduleId },
+          next
+        );
         const site = SITE_BY_ID[rig.siteId];
         if (moduleId) {
           const def = COMPOUND_BY_ID[moduleId];
@@ -588,12 +773,18 @@ export function App() {
       const res = buildLandmark(stateRef.current, landmarkId);
       if (!res) {
         retroAudio.playError();
+        telemetry.logDebug('action_rejected', { action: 'build_landmark', landmarkId }, stateRef.current);
         return;
       }
       stateRef.current = res.nextState;
       setState(res.nextState);
       saveGameState(res.nextState);
       retroAudio.playLandmark();
+      telemetry.logUserAction(
+        'build_landmark',
+        { landmarkId, repEarned: res.repEarned, totalBuilt: res.nextState.landmarks.length },
+        res.nextState
+      );
       const def = LANDMARK_BY_ID[landmarkId];
       pushToast({
         kind: 'discovery',
@@ -604,10 +795,15 @@ export function App() {
     [pushToast]
   );
 
-  const startCompletionCelebration = useCallback(() => {
+  const startCompletionCelebration = useCallback((isReplay = false) => {
     setCelebrationRunId((n) => n + 1);
     setCelebrationPhase('fireworks');
     retroAudio.playCompletionFanfare();
+    telemetry.logUserAction(
+      isReplay ? 'replay_completion_fireworks' : 'all_elements_completed',
+      { totalElements: TOTAL_ELEMENTS },
+      stateRef.current
+    );
   }, []);
 
   // Trigger fireworks -> congratulations popup immediately when the 118th element is collected!
@@ -847,7 +1043,7 @@ export function App() {
             </p>
             <button
               type="button"
-              onClick={startCompletionCelebration}
+              onClick={() => startCompletionCelebration(true)}
               className="retro-btn retro-btn-gold px-3 py-1 text-[7px]"
             >
               🎆 REPLAY FIREWORKS &amp; TROPHY
@@ -864,10 +1060,12 @@ export function App() {
             onClearShopFocus={handleClearShopFocus}
             onClearRigFocus={handleClearRigFocus}
             onGoToShop={() => {
+              telemetry.logUserAction('tab_switch', { from: activeTab, to: 'shop' }, stateRef.current);
               setActiveTab('shop');
               retroAudio.playTap();
             }}
             onGoToRigs={() => {
+              telemetry.logUserAction('tab_switch', { from: activeTab, to: 'rigs' }, stateRef.current);
               setActiveTab('rigs');
             }}
             onGoToFoundry={handleGoToFoundry}
@@ -879,7 +1077,7 @@ export function App() {
             onLevelUpRig={handleLevelUpRig}
             onBuyRig={handleBuyRig}
             onBuyUpgrade={handleBuyUpgrade}
-            onInspectElement={setInspectedSymbol}
+            onInspectElement={handleInspectElement}
             onInspectRequirement={handleInspectRequirement}
           />
         )}
@@ -893,6 +1091,7 @@ export function App() {
             onBuildLandmark={handleBuildLandmark}
             onInspectRequirement={handleInspectRequirement}
             onGoToRigs={() => {
+              telemetry.logUserAction('tab_switch', { from: 'town', to: 'rigs' }, stateRef.current);
               setActiveTab('rigs');
               retroAudio.playTap();
             }}
@@ -900,7 +1099,7 @@ export function App() {
         )}
 
         {activeTab === 'table' && (
-          <PeriodicTableTab state={state} onInspectElement={setInspectedSymbol} />
+          <PeriodicTableTab state={state} onInspectElement={handleInspectElement} />
         )}
 
         {activeTab === 'market' && (
@@ -909,7 +1108,7 @@ export function App() {
             nowMs={nowMs}
             onSell={handleSellElement}
             onCompleteContract={handleCompleteContract}
-            onInspectElement={setInspectedSymbol}
+            onInspectElement={handleInspectElement}
             onInspectRequirement={handleInspectRequirement}
           />
         )}
@@ -936,6 +1135,9 @@ export function App() {
               <button
                 key={tab.id}
                 onClick={() => {
+                  if (tab.id !== activeTab) {
+                    telemetry.logUserAction('tab_switch', { from: activeTab, to: tab.id }, stateRef.current);
+                  }
                   if (tab.id === 'shop') setShopFocus(null);
                   if (tab.id === 'rigs') setRigFocus(null);
                   setActiveTab(tab.id);
@@ -982,7 +1184,7 @@ export function App() {
           key={celebrationRunId}
           state={state}
           phase={celebrationPhase}
-          onReplayFireworks={startCompletionCelebration}
+          onReplayFireworks={() => startCompletionCelebration(true)}
           onClose={() => setCelebrationPhase(null)}
         />
       )}

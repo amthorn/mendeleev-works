@@ -8,6 +8,7 @@ import {
 } from '../engine/gameEngine';
 import type { GameState } from '../types/game';
 import { formatCash, formatCount } from '../utils/format';
+import { telemetry } from '../utils/telemetry';
 import { MarketChartPanel } from './MarketChartPanel';
 
 interface MarketTabProps {
@@ -33,6 +34,7 @@ export function MarketTab({
   );
 
   const handleFocusChartElement = (symbol: string) => {
+    telemetry.logUserAction('market_focus_chart_element', { symbol }, state);
     setSelectedChartSymbol(symbol);
     document
       .getElementById('market-analytics-panel')

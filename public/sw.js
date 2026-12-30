@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mendeleev-works-v45';
+const CACHE_NAME = 'mendeleev-works-v46';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -43,6 +43,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/api/')) return;
 
   // Network-first for HTML navigations so deploys update smoothly, with offline fallback
   if (request.mode === 'navigate') {
