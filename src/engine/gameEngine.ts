@@ -22,7 +22,7 @@ import type {
 
 export const SAVE_STORAGE_KEY = 'mendeleev_municipal_works_v1';
 export const MARKET_TICK_MS = 15_000;
-export const OFFLINE_CAP_SEC = 7_200; // 2 hours
+export const OFFLINE_SUMMARY_THRESHOLD_SEC = 180; // Show summary modal after 3+ minutes inactive
 const SAVE_VERSION = 3;
 
 const LEGACY_SITE_MAP: Record<string, SiteId> = {
@@ -131,10 +131,10 @@ export function getExpectedYieldPerCycle(
   siteId: SiteId
 ): number {
   let avg = 1;
-  avg += state.upgrades.drills * 0.2;
+  avg += Math.min(1, state.upgrades.drills * 0.2);
   const sector = SITE_BY_ID[siteId]?.sector;
   if (sector === 'air' || sector === 'accelerator') {
-    avg += state.upgrades.cryo * 0.2;
+    avg += Math.min(1, state.upgrades.cryo * 0.2);
   }
   const doubleChance = Math.min(1, state.upgrades.spectrometer * 0.2);
   avg *= 1 + doubleChance;
@@ -448,7 +448,8 @@ function splitRigHarvestForAutoSell(
   rig: OwnedRig,
   symbol: string,
   amount: number,
-  currentStock: number
+  currentStock: number,
+  unitPriceOverride?: number
 ): { toStore: number; toSell: number; cashEarned: number } {
   if (!rig.autoSell) {
     return { toStore: amount, toSell: 0, cashEarned: 0 };
@@ -457,7 +458,8 @@ function splitRigHarvestForAutoSell(
   const needed = Math.max(0, threshold - currentStock);
   const toStore = Math.min(amount, needed);
   const toSell = amount - toStore;
-  const cashEarned = toSell > 0 ? getElementMarketPrice(state, symbol) * toSell : 0;
+  const price = unitPriceOverride ?? getElementMarketPrice(state, symbol);
+  const cashEarned = toSell > 0 ? price * toSell : 0;
   return { toStore, toSell, cashEarned };
 }
 
@@ -935,24 +937,96 @@ export function completeContract(
   };
 }
 
+export function mergeOfflineReports(a: OfflineReport, b: OfflineReport): OfflineReport {
+  const elementsGained: Record<string, number> = { ...a.elementsGained };
+  for (const [sym, qty] of Object.entries(b.elementsGained)) {
+    elementsGained[sym] = (elementsGained[sym] ?? 0) + qty;
+  }
+  const autoSoldBySymbol: Record<string, { qty: number; cash: number }> = {};
+  for (const [sym, info] of Object.entries(a.autoSoldBySymbol)) {
+    autoSoldBySymbol[sym] = { ...info };
+  }
+  for (const [sym, info] of Object.entries(b.autoSoldBySymbol)) {
+    const prev = autoSoldBySymbol[sym] ?? { qty: 0, cash: 0 };
+    autoSoldBySymbol[sym] = { qty: prev.qty + info.qty, cash: prev.cash + info.cash };
+  }
+  const newDiscoveries = Array.from(new Set([...a.newDiscoveries, ...b.newDiscoveries]));
+  const discoveryBonusEarned = a.discoveryBonusEarned + b.discoveryBonusEarned;
+  const autoSoldCash = a.autoSoldCash + b.autoSoldCash;
+
+  return {
+    elapsedSec: a.elapsedSec + b.elapsedSec,
+    capped: false,
+    shouldShowSummary: a.shouldShowSummary || b.shouldShowSummary,
+    elementsGained,
+    autoSoldBySymbol,
+    newDiscoveries,
+    discoveryBonusEarned,
+    autoSoldCash,
+    autoSoldCount: a.autoSoldCount + b.autoSoldCount,
+    totalCashEarned: discoveryBonusEarned + autoSoldCash,
+    totalItems: a.totalItems + b.totalItems,
+  };
+}
+
+/**
+ * Catches up all inactive/background time at 100% equivalent active-play rate:
+ * - Preserves each rig's partial progressSec into and out of the inactive window.
+ * - Matches active-play accelerator overheat duty cycle when cryo cooling < heat generation.
+ * - Matches active-play yields (exact RNG up to 1,000 cycles; exact analytical expectation above 1,000 cycles).
+ * - Matches active-play auto-sell thresholds and average market prices across away ticks.
+ * - Marks report.shouldShowSummary = true when inactive >= OFFLINE_SUMMARY_THRESHOLD_SEC (3 minutes).
+ */
 export function calculateOfflineProgress(
   state: GameState,
   now = Date.now()
 ): { nextState: GameState; report: OfflineReport | null } {
-  const rawElapsed = Math.floor((now - state.lastTickAt) / 1000);
-  if (rawElapsed < 30) {
+  const rawElapsedSec = Math.max(0, (now - state.lastTickAt) / 1000);
+  if (rawElapsedSec <= 0) {
     return {
       nextState: { ...state, lastTickAt: now },
       report: null,
     };
   }
 
-  const capped = rawElapsed > OFFLINE_CAP_SEC;
-  const elapsedSec = Math.min(rawElapsed, OFFLINE_CAP_SEC);
+  const elapsedSecWhole = Math.floor(rawElapsedSec);
+  const marketTicks = Math.min(24, Math.floor(rawElapsedSec / (MARKET_TICK_MS / 1000)));
+  let nextMarket = state.market;
+  const multSums: Record<string, number> = {};
+  if (marketTicks > 0) {
+    for (let t = 0; t < marketTicks; t++) {
+      nextMarket = tickMarket(nextMarket);
+      for (const el of ELEMENTS) {
+        multSums[el.symbol] = (multSums[el.symbol] ?? 0) + (nextMarket[el.symbol]?.multiplier ?? 1);
+      }
+    }
+  }
 
-  const nextInv = { ...state.inventory };
+  const getAwayUnitPrice = (symbol: string): number => {
+    if (marketTicks === 0) return getElementMarketPrice(state, symbol);
+    const el = ELEMENT_BY_SYMBOL[symbol];
+    if (!el) return 1;
+    const avgMult = (multSums[symbol] ?? marketTicks) / marketTicks;
+    return Math.max(1, Math.round(el.baseValue * avgMult * getCashYieldMultiplier(state)));
+  };
+
+  // Match active-play accelerator overheat duty cycle when cooling cannot keep up with heat generation
+  const accelRigs = state.rigs.filter((r) => isAcceleratorSite(r.siteId));
+  let accelDutyCycle = 1;
+  if (accelRigs.length > 0) {
+    const heatGen = accelRigs.reduce((sum, r) => sum + 1.2 + r.level * 0.35, 0);
+    const heatCool = state.upgrades.cryo * 2.4;
+    if (heatGen > heatCool) {
+      const tHeat = 80 / (heatGen - heatCool);
+      const tCool = 80 / (9 + state.upgrades.cryo * 2.4);
+      accelDutyCycle = tHeat / (tHeat + tCool);
+    }
+  }
+
+  const nextInv: Record<string, number> = { ...state.inventory };
   const discoveredSet = new Set<string>(state.discovered);
   const elementsGained: Record<string, number> = {};
+  const autoSoldBySymbol: Record<string, { qty: number; cash: number }> = {};
   const newDiscoveries: string[] = [];
   let discoveryBonusEarned = 0;
   let autoSoldCash = 0;
@@ -960,83 +1034,147 @@ export function calculateOfflineProgress(
   let totalItems = 0;
   let totalHarvestsAdded = 0;
 
-  for (const rig of state.rigs) {
-    let effectiveSec = elapsedSec;
-    if (isAcceleratorSite(rig.siteId)) {
-      const heatGen = 1.2 + rig.level * 0.35;
-      const heatCool = state.upgrades.cryo * 2.4;
-      if (heatGen > heatCool) effectiveSec = Math.floor(elapsedSec * 0.55);
-    }
+  const nextRigs: OwnedRig[] = state.rigs.map((rig) => {
+    const effectiveSec = isAcceleratorSite(rig.siteId)
+      ? rawElapsedSec * accelDutyCycle
+      : rawElapsedSec;
 
     const cycleSec = getRigCycleSec(state, rig);
-    const cycles = Math.min(240, Math.floor((effectiveSec * 0.8) / cycleSec));
+    const totalProgress = rig.progressSec + effectiveSec;
+    const cycles = Math.floor(totalProgress / cycleSec);
+    const remainderSec = totalProgress - cycles * cycleSec;
 
-    for (let c = 0; c < cycles; c++) {
-      const res = rollRigHarvest(state, rig, discoveredSet);
+    if (cycles <= 0) {
+      return {
+        ...rig,
+        progressSec: remainderSec,
+      };
+    }
+
+    let rigTotalAmt = 0;
+    let rigStored = 0;
+    let rigSold = 0;
+    let rigSoldCash = 0;
+    let rigDiscoveryBonus = 0;
+    let rigAnyNew = false;
+    let minedSym = rig.targetSymbol;
+
+    const applyBatch = (sym: string, qty: number, isNew: boolean, discBonus: number) => {
+      minedSym = sym;
+      rigTotalAmt += qty;
+      totalItems += qty;
+
+      const unitPrice = getAwayUnitPrice(sym);
       const split = splitRigHarvestForAutoSell(
         state,
         rig,
-        res.symbol,
-        res.amount,
-        nextInv[res.symbol] ?? 0
+        sym,
+        qty,
+        nextInv[sym] ?? 0,
+        unitPrice
       );
+
       if (split.toStore > 0) {
-        nextInv[res.symbol] = (nextInv[res.symbol] ?? 0) + split.toStore;
-        elementsGained[res.symbol] = (elementsGained[res.symbol] ?? 0) + split.toStore;
+        nextInv[sym] = (nextInv[sym] ?? 0) + split.toStore;
+        elementsGained[sym] = (elementsGained[sym] ?? 0) + split.toStore;
+        rigStored += split.toStore;
       }
       if (split.toSell > 0) {
         autoSoldCash += split.cashEarned;
         autoSoldCount += split.toSell;
+        rigSold += split.toSell;
+        rigSoldCash += split.cashEarned;
+        const prevSold = autoSoldBySymbol[sym] ?? { qty: 0, cash: 0 };
+        autoSoldBySymbol[sym] = {
+          qty: prevSold.qty + split.toSell,
+          cash: prevSold.cash + split.cashEarned,
+        };
       }
-      totalItems += res.amount;
-      if (res.isNew) {
-        newDiscoveries.push(res.symbol);
-        discoveryBonusEarned += res.discoveryBonus;
+      if (isNew) {
+        rigAnyNew = true;
+        rigDiscoveryBonus += discBonus;
+        discoveryBonusEarned += discBonus;
+        newDiscoveries.push(sym);
       }
-      totalHarvestsAdded += 1;
-    }
-  }
-
-  if (totalItems === 0) {
-    return {
-      nextState: { ...state, lastTickAt: now },
-      report: null,
     };
-  }
+
+    if (cycles <= 1000) {
+      for (let c = 0; c < cycles; c++) {
+        const res = rollRigHarvest(state, rig, discoveredSet);
+        applyBatch(res.symbol, res.amount, res.isNew, res.discoveryBonus);
+      }
+    } else {
+      // Exact 1st cycle roll (handles first discovery + bonus) + O(1) analytical expectation for remaining cycles
+      const first = rollRigHarvest(state, rig, discoveredSet);
+      applyBatch(first.symbol, first.amount, first.isNew, first.discoveryBonus);
+      const avgYield = getExpectedYieldPerCycle(state, rig.siteId);
+      const bulkQty = Math.max(1, Math.round((cycles - 1) * avgYield));
+      applyBatch(first.symbol, bulkQty, false, 0);
+    }
+
+    totalHarvestsAdded += cycles;
+
+    return {
+      ...rig,
+      progressSec: remainderSec,
+      lastYield: {
+        symbol: minedSym,
+        amount: rigTotalAmt,
+        isNew: rigAnyNew,
+        discoveryBonus: rigDiscoveryBonus > 0 ? rigDiscoveryBonus : undefined,
+        storedAmount: rigStored > 0 ? rigStored : undefined,
+        soldAmount: rigSold > 0 ? rigSold : undefined,
+        soldFor: rigSoldCash > 0 ? rigSoldCash : undefined,
+      },
+    };
+  });
 
   const totalCashGain = discoveryBonusEarned + autoSoldCash;
+  const shouldShowSummary =
+    rawElapsedSec >= OFFLINE_SUMMARY_THRESHOLD_SEC && (totalItems > 0 || totalCashGain > 0);
 
   const nextState: GameState = {
     ...state,
     cash: state.cash + totalCashGain,
     inventory: nextInv,
     discovered: Array.from(discoveredSet),
-    market: tickMarket(state.market),
-    marketNextTickAt: now + MARKET_TICK_MS,
+    rigs: nextRigs,
+    market: nextMarket,
+    marketNextTickAt: marketTicks > 0 ? now + MARKET_TICK_MS : state.marketNextTickAt,
     lastTickAt: now,
     stats: {
       ...state.stats,
       totalCashEarned: state.stats.totalCashEarned + totalCashGain,
       totalElementsSold: state.stats.totalElementsSold + autoSoldCount,
       totalHarvests: state.stats.totalHarvests + totalHarvestsAdded,
-      lastOfflineSummary: {
-        timestamp: now,
-        elapsedSec,
-        totalItems,
-      },
+      lastOfflineSummary: shouldShowSummary
+        ? {
+            timestamp: now,
+            elapsedSec: elapsedSecWhole,
+            totalItems,
+            cashEarned: totalCashGain,
+          }
+        : state.stats.lastOfflineSummary,
     },
   };
+
+  if (totalItems === 0 && totalCashGain === 0) {
+    return { nextState, report: null };
+  }
 
   return {
     nextState,
     report: {
-      elapsedSec,
-      capped,
+      elapsedSec: elapsedSecWhole,
+      capped: false,
+      shouldShowSummary,
       elementsGained,
+      autoSoldBySymbol,
       newDiscoveries,
       discoveryBonusEarned,
       autoSoldCash,
       autoSoldCount,
+      totalCashEarned: totalCashGain,
       totalItems,
     },
   };
@@ -1202,7 +1340,8 @@ export function loadGameState(): { state: GameState; offlineReport: OfflineRepor
       return { state: createInitialState(Date.now()), offlineReport: null };
     }
     const { nextState, report } = calculateOfflineProgress(validated, Date.now());
-    return { state: nextState, offlineReport: report };
+    saveGameState(nextState);
+    return { state: nextState, offlineReport: report?.shouldShowSummary ? report : null };
   } catch {
     return { state: createInitialState(Date.now()), offlineReport: null };
   }

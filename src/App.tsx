@@ -22,6 +22,7 @@ import {
   SAVE_STORAGE_KEY,
   boostRig,
   buyNewRig,
+  calculateOfflineProgress,
   canAffordCost,
   completeContract,
   createInitialState,
@@ -32,6 +33,7 @@ import {
   isAcceleratorSite,
   levelUpRig,
   loadGameState,
+  mergeOfflineReports,
   parseAndValidateSave,
   purchaseUpgrade,
   saveGameState,
@@ -109,12 +111,36 @@ export function App() {
     [pushToast]
   );
 
-  // Core 1000ms simulation & auto-save loop
+  // Core wall-clock simulation loop + mobile/PWA background resume catch-up
   useEffect(() => {
-    const interval = window.setInterval(() => {
+    const syncElapsed = () => {
       const now = Date.now();
       setNowMs(now);
-      const res = stepGame(stateRef.current, 1, now);
+      const elapsedSec = Math.max(0, (now - stateRef.current.lastTickAt) / 1000);
+      if (elapsedSec < 0.2) return;
+
+      if (elapsedSec >= 5) {
+        // App was backgrounded, suspended, or throttled — catch up at 100% active rate
+        const { nextState, report } = calculateOfflineProgress(stateRef.current, now);
+        stateRef.current = nextState;
+        setState(nextState);
+        saveGameState(nextState);
+
+        if (report?.shouldShowSummary) {
+          setOfflineReport((prev) => (prev ? mergeOfflineReports(prev, report) : report));
+          if (report.newDiscoveries.length > 0) retroAudio.playDiscovery();
+          else if (report.totalCashEarned > 0) retroAudio.playCash();
+        } else if (report && report.newDiscoveries.length > 0) {
+          announceDiscoveries(
+            report.newDiscoveries,
+            nextState.discovered.length,
+            report.discoveryBonusEarned
+          );
+        }
+        return;
+      }
+
+      const res = stepGame(stateRef.current, elapsedSec, now);
       stateRef.current = res.nextState;
       setState(res.nextState);
       saveGameState(res.nextState);
@@ -126,15 +152,43 @@ export function App() {
           res.discoveryBonusEarned
         );
       }
-    }, 1000);
-
-    const handleBeforeUnload = () => {
-      saveGameState({ ...stateRef.current, lastTickAt: Date.now() });
     };
-    window.addEventListener('beforeunload', handleBeforeUnload);
+
+    const interval = window.setInterval(syncElapsed, 1000);
+
+    const persistTimestamp = () => {
+      // Save current state as-is so elapsed inactive time starts accurately from lastTickAt
+      saveGameState(stateRef.current);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncElapsed();
+      } else {
+        // Flush any fraction of a second before suspending, then save
+        syncElapsed();
+        persistTimestamp();
+      }
+    };
+
+    const handleResume = () => {
+      if (document.visibilityState !== 'hidden') {
+        syncElapsed();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', handleResume);
+    window.addEventListener('pageshow', handleResume);
+    window.addEventListener('pagehide', persistTimestamp);
+    window.addEventListener('beforeunload', persistTimestamp);
     return () => {
       window.clearInterval(interval);
-      window.removeEventListener('beforeunload', handleBeforeUnload);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', handleResume);
+      window.removeEventListener('pageshow', handleResume);
+      window.removeEventListener('pagehide', persistTimestamp);
+      window.removeEventListener('beforeunload', persistTimestamp);
     };
   }, [announceDiscoveries]);
 

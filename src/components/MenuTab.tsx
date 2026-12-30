@@ -146,17 +146,26 @@ export function MenuTab({
           <div className="font-pixel text-[7px] text-[#506070]">LAST OFFLINE SHIFT</div>
           {state.stats.lastOfflineSummary ? (
             <div className="text-base text-[#182028] mt-0.5">
-              Gathered{' '}
+              Mined{' '}
               <strong className="text-[#1c8a3b]">
-                {state.stats.lastOfflineSummary.totalItems}
+                {formatCount(state.stats.lastOfflineSummary.totalItems)}
               </strong>{' '}
-              elements over{' '}
-              <strong>{formatDuration(state.stats.lastOfflineSummary.elapsedSec)}</strong> away
-              (2h cap).
+              elements
+              {(state.stats.lastOfflineSummary.cashEarned ?? 0) > 0 && (
+                <>
+                  {' '}
+                  &amp; earned{' '}
+                  <strong className="text-[#99610b]">
+                    {formatCash(state.stats.lastOfflineSummary.cashEarned ?? 0)}
+                  </strong>
+                </>
+              )}{' '}
+              over <strong>{formatDuration(state.stats.lastOfflineSummary.elapsedSec)}</strong> away.
             </div>
           ) : (
             <div className="text-base text-[#506070] mt-0.5">
-              Close the app for 30s+ (up to 2 hours) and your rigs keep mining offline!
+              Your rigs keep mining at full active speed whenever the app is inactive. Returns
+              after 3+ minutes show an Offline Shift Report!
             </div>
           )}
         </div>
