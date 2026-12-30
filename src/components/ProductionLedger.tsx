@@ -43,14 +43,15 @@ import {
 
 const AUTO_SELL_PRESETS = [0, 10, 25, 50, 100, 200, 300];
 
-export type RigSortKey = 'atomic' | 'alpha' | 'speed' | 'mw';
+export type RigSortKey = 'progression' | 'atomic' | 'alpha' | 'speed' | 'mw';
 export type RigSortDir = 'asc' | 'desc';
 
-const SORT_OPTIONS: { key: RigSortKey; label: string }[] = [
-  { key: 'atomic', label: 'ATOMIC #' },
-  { key: 'alpha', label: 'A-Z' },
-  { key: 'speed', label: 'SPEED' },
-  { key: 'mw', label: 'MW' },
+const SORT_OPTIONS: { key: RigSortKey; label: string; title: string }[] = [
+  { key: 'progression', label: 'PROGRESS', title: 'Chronological rig progression order (early game ↔ endgame)' },
+  { key: 'atomic', label: 'ATOMIC #', title: 'Order by element atomic number (Z)' },
+  { key: 'alpha', label: 'A-Z', title: 'Order alphabetically by element name' },
+  { key: 'speed', label: 'SPEED', title: 'Order by mining rate (/m)' },
+  { key: 'mw', label: 'MW', title: 'Order by power draw (MW)' },
 ];
 
 export interface ElementLedgerGroup {
@@ -208,6 +209,7 @@ export function ProductionLedger({
                     key={opt.key}
                     type="button"
                     aria-pressed={active}
+                    title={opt.title}
                     onClick={() => onSelectSortKey(opt.key)}
                     className={`px-2 py-1 border-2 border-[#182028] font-pixel text-[7px] cursor-pointer ${
                       active

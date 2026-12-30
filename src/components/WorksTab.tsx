@@ -50,6 +50,7 @@ const EXPANDED_ELEMENTS_STORAGE_KEY = 'mendeleev_expanded_elements_v1';
 const RIG_SORT_STORAGE_KEY = 'mendeleev_rig_sort_v1';
 
 const DEFAULT_SORT_DIR_BY_KEY: Record<RigSortKey, RigSortDir> = {
+  progression: 'asc',
   atomic: 'asc',
   alpha: 'asc',
   speed: 'desc',
@@ -126,17 +127,17 @@ export function WorksTab({
       const raw = localStorage.getItem(RIG_SORT_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as { key?: unknown; dir?: unknown };
-        const validKeys: RigSortKey[] = ['atomic', 'alpha', 'speed', 'mw'];
+        const validKeys: RigSortKey[] = ['progression', 'atomic', 'alpha', 'speed', 'mw'];
         const key = validKeys.includes(parsed.key as RigSortKey)
           ? (parsed.key as RigSortKey)
-          : 'atomic';
+          : 'progression';
         const dir: RigSortDir = parsed.dir === 'desc' ? 'desc' : 'asc';
         return { key, dir };
       }
     } catch {
       // ignore
     }
-    return { key: 'atomic', dir: 'asc' };
+    return { key: 'progression', dir: 'asc' };
   });
 
   const persistRigSort = (next: { key: RigSortKey; dir: RigSortDir }) => {
@@ -379,6 +380,7 @@ export function WorksTab({
   }
 
   const dirMult = rigSort.dir === 'asc' ? 1 : -1;
+  const siteOrderMap = new Map<SiteId, number>(SITES.map((s, idx) => [s.id, idx]));
 
   const elementGroups = Array.from(elementGroupsMap.values())
     .map((g) => {
@@ -417,6 +419,12 @@ export function WorksTab({
     .sort((a, b) => {
       let cmp = 0;
       switch (rigSort.key) {
+        case 'progression': {
+          const siteDiff =
+            (siteOrderMap.get(a.site.id) ?? 999) - (siteOrderMap.get(b.site.id) ?? 999);
+          cmp = siteDiff !== 0 ? siteDiff : a.el.z - b.el.z;
+          break;
+        }
         case 'atomic':
           cmp = a.el.z - b.el.z;
           break;
