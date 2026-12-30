@@ -386,10 +386,17 @@ export function WorksTab({
             let upgradeReadyCount = 0;
             let autoSellCount = 0;
             let activelySellingCount = 0;
+            let stockingCount = 0;
             let autoSellCashPerMin = 0;
             const targetTotals = new Map<
               string,
-              { count: number; ratePerMin: number; autoSellCount: number }
+              {
+                count: number;
+                ratePerMin: number;
+                autoSellCount: number;
+                activelySellingCount: number;
+                stockingCount: number;
+              }
             >();
 
             for (const rig of rigs) {
@@ -409,13 +416,19 @@ export function WorksTab({
               if (rig.level > maxLevel) maxLevel = rig.level;
               if (pct > maxPct) maxPct = pct;
 
+              let rigActivelySelling = false;
+              let rigStocking = false;
               if (rig.autoSell) {
                 autoSellCount += 1;
                 const stock = state.inventory[rig.targetSymbol] ?? 0;
                 const thresh = getRigAutoSellThreshold(rig);
                 if (stock >= thresh) {
+                  rigActivelySelling = true;
                   activelySellingCount += 1;
                   autoSellCashPerMin += rate * getElementMarketPrice(state, rig.targetSymbol);
+                } else {
+                  rigStocking = true;
+                  stockingCount += 1;
                 }
               }
 
@@ -428,11 +441,16 @@ export function WorksTab({
                 count: 0,
                 ratePerMin: 0,
                 autoSellCount: 0,
+                activelySellingCount: 0,
+                stockingCount: 0,
               };
               targetTotals.set(rig.targetSymbol, {
                 count: prevTarget.count + 1,
                 ratePerMin: prevTarget.ratePerMin + rate,
                 autoSellCount: prevTarget.autoSellCount + (rig.autoSell ? 1 : 0),
+                activelySellingCount:
+                  prevTarget.activelySellingCount + (rigActivelySelling ? 1 : 0),
+                stockingCount: prevTarget.stockingCount + (rigStocking ? 1 : 0),
               });
             }
 
@@ -519,21 +537,19 @@ export function WorksTab({
                               ▲ {upgradeReadyCount} UPGRADE{upgradeReadyCount === 1 ? '' : 'S'} READY
                             </span>
                           )}
-                          {autoSellCount > 0 && (
-                            <span
-                              className={`px-1.5 py-0.5 border border-[#182028] font-pixel text-[7px] ${
-                                activelySellingCount > 0
-                                  ? 'bg-[#ffe066] text-[#211604]'
-                                  : 'bg-[#dbeafe] text-[#12325a]'
-                              }`}
-                            >
-                              {activelySellingCount > 0
-                                ? `$ AUTO-SELL ${
-                                    autoSellCount === rigs.length
-                                      ? 'ON'
-                                      : `${autoSellCount}/${rigs.length}`
-                                  } (~${formatCash(autoSellCashPerMin)}/m)`
-                                : `⏳ AUTO-SELL: STOCKING (${autoSellCount}/${rigs.length})`}
+                          {activelySellingCount > 0 && (
+                            <span className="px-1.5 py-0.5 border border-[#182028] font-pixel text-[7px] bg-[#ffe066] text-[#211604]">
+                              $ AUTO-SELL{' '}
+                              {activelySellingCount === rigs.length
+                                ? 'ON'
+                                : `${activelySellingCount}/${rigs.length}`}{' '}
+                              (~{formatCash(autoSellCashPerMin)}/m)
+                            </span>
+                          )}
+                          {stockingCount > 0 && (
+                            <span className="px-1.5 py-0.5 border border-[#182028] font-pixel text-[7px] bg-[#dbeafe] text-[#12325a]">
+                              ⏳ STOCKING UP
+                              {rigs.length > 1 ? ` (${stockingCount}/${rigs.length})` : ''}
                             </span>
                           )}
                         </div>
@@ -590,9 +606,20 @@ export function WorksTab({
                         <span className="text-xs opacity-90 leading-none">
                           • {formatRate(item.ratePerMin)}
                         </span>
-                        {item.autoSellCount > 0 && (
-                          <span className="px-1 bg-[#ffe066] text-[#211604] border border-[#182028] font-pixel text-[6px] leading-tight">
+                        {item.activelySellingCount > 0 && (
+                          <span
+                            title="Auto-selling"
+                            className="px-1 bg-[#ffe066] text-[#211604] border border-[#182028] font-pixel text-[6px] leading-tight"
+                          >
                             $
+                          </span>
+                        )}
+                        {item.stockingCount > 0 && (
+                          <span
+                            title="Stocking up to auto-sell target"
+                            className="px-1 bg-[#dbeafe] text-[#12325a] border border-[#182028] font-pixel text-[6px] leading-tight"
+                          >
+                            ⏳
                           </span>
                         )}
                         {!item.isCollected && (
