@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 import { CATEGORY_META, ELEMENT_BY_SYMBOL } from '../data/elements';
 import {
   getCombinedMiningRatePerMin,
@@ -80,6 +80,60 @@ function getPointValue(pt: ElementHistoryPoint, metric: MarketChartMetric): numb
   return pt.stock;
 }
 
+interface StableElementSelectProps {
+  value: string;
+  optionsKey: string;
+  onSelect: (symbol: string) => void;
+}
+
+// Isolated & memoized so 1s simulation ticks and live stock changes never mutate
+// <option> children while the native mobile <select> popover is open.
+const StableElementSelect = memo(function StableElementSelect({
+  value,
+  optionsKey,
+  onSelect,
+}: StableElementSelectProps) {
+  const [frozenOptionsKey, setFrozenOptionsKey] = useState<string | null>(null);
+  const effectiveOptionsKey = frozenOptionsKey ?? optionsKey;
+
+  const options = useMemo(
+    () =>
+      effectiveOptionsKey
+        .split(',')
+        .filter(Boolean)
+        .map((entry) => {
+          const [sym, minedFlag] = entry.split(':');
+          return { sym, isMined: minedFlag === '1' };
+        }),
+    [effectiveOptionsKey]
+  );
+
+  return (
+    <select
+      id="market-chart-element-select"
+      value={value}
+      onFocus={() => setFrozenOptionsKey(optionsKey)}
+      onBlur={() => setFrozenOptionsKey(null)}
+      onChange={(e) => {
+        setFrozenOptionsKey(null);
+        onSelect(e.target.value);
+      }}
+      className="flex-1 min-w-0 bg-[#f8f7ee] border-2 border-[#182028] px-2 py-1 text-base font-bold text-[#182028] cursor-pointer"
+    >
+      {options.map(({ sym, isMined }) => {
+        const def = ELEMENT_BY_SYMBOL[sym];
+        if (!def) return null;
+        return (
+          <option key={sym} value={sym}>
+            {def.symbol} — {def.name}
+            {isMined ? ' [MINING]' : ''}
+          </option>
+        );
+      })}
+    </select>
+  );
+});
+
 export function MarketChartPanel({
   state,
   nowMs,
@@ -90,18 +144,41 @@ export function MarketChartPanel({
   const [metric, setMetric] = useState<MarketChartMetric>('price');
   const [activeIdx, setActiveIdx] = useState<number | null>(null);
 
-  const activelyMinedSet = useMemo(
-    () => new Set(state.rigs.map((r) => r.targetSymbol)),
-    [state.rigs]
-  );
-
-  // Ordered list of chartable elements: actively mined first, then discovered, then history keys
-  const selectableSymbols = useMemo(() => {
+  const minedSymbolsKey = useMemo(() => {
     const set = new Set<string>();
     for (const r of state.rigs) set.add(r.targetSymbol);
-    for (const s of state.discovered) set.add(s);
-    for (const s of Object.keys(state.elementHistory ?? {})) {
-      if (ELEMENT_BY_SYMBOL[s]) set.add(s);
+    return Array.from(set).sort().join(',');
+  }, [state.rigs]);
+
+  const discoveredKey = useMemo(
+    () => [...state.discovered].sort().join(','),
+    [state.discovered]
+  );
+
+  const historyKeysKey = useMemo(
+    () => Object.keys(state.elementHistory ?? {}).sort().join(','),
+    [state.elementHistory]
+  );
+
+  const activelyMinedSet = useMemo(
+    () => new Set(minedSymbolsKey ? minedSymbolsKey.split(',') : []),
+    [minedSymbolsKey]
+  );
+
+  // Ordered list of chartable elements: actively mined first, then atomic number.
+  // Intentionally excludes live inventory counts so option order stays stable while scrolling.
+  const selectableSymbols = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of activelyMinedSet) set.add(s);
+    if (discoveredKey) {
+      for (const s of discoveredKey.split(',')) {
+        if (ELEMENT_BY_SYMBOL[s]) set.add(s);
+      }
+    }
+    if (historyKeysKey) {
+      for (const s of historyKeysKey.split(',')) {
+        if (ELEMENT_BY_SYMBOL[s]) set.add(s);
+      }
     }
     if (set.size === 0) set.add('Cu');
 
@@ -109,12 +186,25 @@ export function MarketChartPanel({
       const aMined = activelyMinedSet.has(a) ? 1 : 0;
       const bMined = activelyMinedSet.has(b) ? 1 : 0;
       if (aMined !== bMined) return bMined - aMined;
-      const aStock = state.inventory[a] ?? 0;
-      const bStock = state.inventory[b] ?? 0;
-      if (aStock !== bStock) return bStock - aStock;
       return (ELEMENT_BY_SYMBOL[a]?.z ?? 999) - (ELEMENT_BY_SYMBOL[b]?.z ?? 999);
     });
-  }, [state.rigs, state.discovered, state.elementHistory, state.inventory, activelyMinedSet]);
+  }, [activelyMinedSet, discoveredKey, historyKeysKey]);
+
+  const optionsKey = useMemo(
+    () =>
+      selectableSymbols
+        .map((sym) => `${sym}:${activelyMinedSet.has(sym) ? '1' : '0'}`)
+        .join(','),
+    [selectableSymbols, activelyMinedSet]
+  );
+
+  const handleSelectFromDropdown = useCallback(
+    (sym: string) => {
+      onSelectSymbol(sym);
+      setActiveIdx(null);
+    },
+    [onSelectSymbol]
+  );
 
   const effectiveSymbol = selectableSymbols.includes(selectedSymbol)
     ? selectedSymbol
@@ -294,27 +384,11 @@ export function MarketChartPanel({
           >
             ELEMENT:
           </label>
-          <select
-            id="market-chart-element-select"
+          <StableElementSelect
             value={effectiveSymbol}
-            onChange={(e) => {
-              onSelectSymbol(e.target.value);
-              setActiveIdx(null);
-            }}
-            className="flex-1 min-w-0 bg-[#f8f7ee] border-2 border-[#182028] px-2 py-1 text-base font-bold text-[#182028] cursor-pointer"
-          >
-            {selectableSymbols.map((sym) => {
-              const def = ELEMENT_BY_SYMBOL[sym];
-              if (!def) return null;
-              const miningTag = activelyMinedSet.has(sym) ? ' [MINING]' : '';
-              return (
-                <option key={sym} value={sym}>
-                  {def.symbol} — {def.name}
-                  {miningTag}
-                </option>
-              );
-            })}
-          </select>
+            optionsKey={optionsKey}
+            onSelect={handleSelectFromDropdown}
+          />
         </div>
 
         {selectableSymbols.length > 1 && (
