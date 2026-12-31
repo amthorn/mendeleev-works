@@ -1,20 +1,26 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { TOTAL_ELEMENTS } from '../data/elements';
+import { ELEMENT_BY_SYMBOL, TOTAL_ELEMENTS } from '../data/elements';
 import { COMPOUNDS, LANDMARKS } from '../data/foundryConfig';
-import { getRankForReputation } from '../data/gameConfig';
+import { SITE_BY_ID, getRankForReputation } from '../data/gameConfig';
 import {
   canAffordCost,
   getCompoundCraftCost,
   getCompoundSellPrice,
+  getElementMarketPrice,
+  getElementMiningRatePerMin,
   getMaxCraftableCompound,
   getRigActiveModules,
+  getRigModuleSlotCount,
+  getRigModules,
+  getRigPowerMW,
   hasLandmark,
+  isAcceleratorSite,
 } from '../engine/gameEngine';
-import type { CompoundId, GameState, LandmarkId } from '../types/game';
+import type { CompoundDef, CompoundId, GameState, LandmarkId, OwnedRig } from '../types/game';
 import { formatCash, formatCount } from '../utils/format';
 import { telemetry } from '../utils/telemetry';
 import { CostPills } from './CostPills';
-import { CompoundPixelIcon, LandmarkPixelIcon } from './PixelIcons';
+import { BoltIcon, CompoundPixelIcon, LandmarkPixelIcon } from './PixelIcons';
 
 const SKYLINE_BASE_URL = '/sprites/skyline-base.png?v=px5';
 const SKYLINE_LAYERS_URL = '/sprites/skyline-layers.png?v=px5';
@@ -33,9 +39,14 @@ const SKYLINE_LAYER_ORDER: { id: LandmarkId; sliceIndex: number }[] = [
 
 interface TownTabProps {
   state: GameState;
-  sectionFocus?: { section: 'skyline' | 'foundry'; nonce: number } | null;
+  sectionFocus?: {
+    section: 'skyline' | 'foundry';
+    compoundId?: CompoundId;
+    nonce: number;
+  } | null;
   onCraftCompound: (compoundId: CompoundId, qty: number) => void;
   onSellCompound: (compoundId: CompoundId, qty: number) => void;
+  onEquipRigModule: (rigId: string, slotIndex: number, moduleId: CompoundId | null) => void;
   onBuildLandmark: (landmarkId: LandmarkId) => void;
   onInspectRequirement: (symbol: string) => void;
   onGoToRigs: () => void;
@@ -46,6 +57,7 @@ export function TownTab({
   sectionFocus,
   onCraftCompound,
   onSellCompound,
+  onEquipRigModule,
   onBuildLandmark,
   onInspectRequirement,
   onGoToRigs,
@@ -54,12 +66,22 @@ export function TownTab({
     () => sectionFocus?.section ?? 'skyline'
   );
   const [highlightCompound, setHighlightCompound] = useState<CompoundId | null>(null);
+  const [openEquipCompound, setOpenEquipCompound] = useState<CompoundId | null>(null);
   const subScrollRef = useRef<Record<'skyline' | 'foundry', number>>({ skyline: 0, foundry: 0 });
   const pendingSubScrollRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (sectionFocus) {
-      setSection(sectionFocus.section);
+    if (!sectionFocus) return;
+    setSection(sectionFocus.section);
+    if (sectionFocus.compoundId) {
+      const targetId = sectionFocus.compoundId;
+      setHighlightCompound(targetId);
+      const t = window.setTimeout(() => {
+        document
+          .getElementById(`foundry-compound-${targetId}`)
+          ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 80);
+      return () => window.clearTimeout(t);
     }
   }, [sectionFocus]);
 
@@ -107,13 +129,77 @@ export function TownTab({
     (c) => getMaxCraftableCompound(state, c.id) > 0
   ).length;
 
-  // Count how many of each compound are currently equipped across all rig module slots
+  // Count how many of each compound are currently equipped across all rig module slots,
+  // and collect rigs that still have at least one open Foundry slot for 1-tap Quick-Equip.
   const equippedCounts: Partial<Record<CompoundId, number>> = {};
+  const emptySlotRigs: {
+    rig: OwnedRig;
+    firstEmptySlot: number;
+    usedSlots: number;
+    totalSlots: number;
+    powerMW: number;
+    ratePerMin: number;
+    cashPerMin: number;
+    isAccel: boolean;
+  }[] = [];
+
   for (const rig of state.rigs) {
-    for (const modId of getRigActiveModules(rig)) {
+    const activeMods = getRigActiveModules(rig);
+    for (const modId of activeMods) {
       equippedCounts[modId] = (equippedCounts[modId] ?? 0) + 1;
     }
+    const slots = getRigModules(rig);
+    const firstEmptySlot = slots.findIndex((s) => s === null);
+    if (firstEmptySlot !== -1) {
+      const powerMW = getRigPowerMW(state, rig);
+      const ratePerMin = getElementMiningRatePerMin(
+        state,
+        rig.siteId,
+        rig.level,
+        rig.targetSymbol,
+        activeMods
+      );
+      const price = getElementMarketPrice(state, rig.targetSymbol);
+      emptySlotRigs.push({
+        rig,
+        firstEmptySlot,
+        usedSlots: activeMods.length,
+        totalSlots: getRigModuleSlotCount(rig.level),
+        powerMW,
+        ratePerMin,
+        cashPerMin: ratePerMin * price,
+        isAccel: isAcceleratorSite(rig.siteId),
+      });
+    }
   }
+
+  const totalEmptySlots = emptySlotRigs.reduce(
+    (sum, item) => sum + (item.totalSlots - item.usedSlots),
+    0
+  );
+
+  const getRankedEmptyRigsForCompound = (comp: CompoundDef) => {
+    const eff = comp.moduleEffect;
+    return [...emptySlotRigs].sort((a, b) => {
+      if (eff.heatReduction) {
+        if (a.isAccel !== b.isAccel) return a.isAccel ? -1 : 1;
+        return b.powerMW - a.powerMW || b.cashPerMin - a.cashPerMin;
+      }
+      if (eff.powerSavings && !eff.speedBonus) {
+        return b.powerMW - a.powerMW || b.cashPerMin - a.cashPerMin;
+      }
+      if (eff.autoSellBonus) {
+        const aAuto = a.rig.autoSell ? 1 : 0;
+        const bAuto = b.rig.autoSell ? 1 : 0;
+        if (aAuto !== bAuto) return bAuto - aAuto;
+        return b.cashPerMin - a.cashPerMin;
+      }
+      if (eff.powerSavings) {
+        return b.powerMW * 3 + b.cashPerMin - (a.powerMW * 3 + a.cashPerMin);
+      }
+      return b.cashPerMin - a.cashPerMin || b.ratePerMin - a.ratePerMin;
+    });
+  };
 
   return (
     <div className="space-y-3 pb-4">
@@ -373,7 +459,9 @@ export function TownTab({
                 Crafted total:{' '}
                 <strong className="text-[#182028]">
                   {formatCount(state.stats.compoundsCrafted ?? 0)}
-                </strong>
+                </strong>{' '}
+                • Empty rig slots:{' '}
+                <strong className="text-[#2968b8]">{totalEmptySlots}</strong>
               </span>
               {hasLandmark(state, 'assay_mint') && (
                 <span className="px-2 py-0.5 bg-[#fff5cc] border border-[#99610b] text-[#4a2f04] font-pixel text-[7px]">
@@ -391,6 +479,12 @@ export function TownTab({
               const unitCost = getCompoundCraftCost(comp.id, 1);
               const sellPrice = getCompoundSellPrice(state, comp.id);
               const isHighlighted = highlightCompound === comp.id;
+              const equipPickerOpen = openEquipCompound === comp.id;
+              const rankedTargets =
+                owned > 0 && emptySlotRigs.length > 0
+                  ? getRankedEmptyRigsForCompound(comp)
+                  : [];
+              const bestTarget = rankedTargets[0] ?? null;
 
               return (
                 <div
@@ -514,6 +608,106 @@ export function TownTab({
                       </button>
                     </div>
                   </div>
+
+                  {/* 1-Tap Quick-Equip Controls (directly from Foundry!) */}
+                  {owned > 0 && (
+                    <div className="pt-1.5 border-t-2 border-dashed border-[#9aa7b8] space-y-2">
+                      {bestTarget ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onEquipRigModule(
+                                bestTarget.rig.id,
+                                bestTarget.firstEmptySlot,
+                                comp.id
+                              )
+                            }
+                            title={`Installs into ${SITE_BY_ID[bestTarget.rig.siteId].shortName} #${bestTarget.rig.rigNumber} (${bestTarget.rig.targetSymbol})`}
+                            className="retro-btn retro-btn-blue flex-1 py-2 px-2 text-[7px] sm:text-[8px]"
+                          >
+                            ⚡ QUICK-EQUIP → {bestTarget.rig.targetSymbol}{' '}
+                            {SITE_BY_ID[bestTarget.rig.siteId].shortName.toUpperCase()} #
+                            {bestTarget.rig.rigNumber}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOpenEquipCompound(equipPickerOpen ? null : comp.id)
+                            }
+                            className="retro-btn retro-btn-cream px-2.5 py-2 text-[7px] sm:text-[8px] shrink-0"
+                          >
+                            {equipPickerOpen
+                              ? 'HIDE ▲'
+                              : `PICK RIG (${rankedTargets.length}) ▾`}
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="text-xs text-[#506070]">
+                          All unlocked Foundry slots across your rigs are full — level rigs to
+                          Lv.3 / Lv.5 to unlock more slots.
+                        </div>
+                      )}
+
+                      {equipPickerOpen && rankedTargets.length > 0 && (
+                        <div className="retro-screen p-2 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2 text-xs text-[#a8c0d8]">
+                            <span className="font-pixel text-[7px] text-[#ffe066]">
+                              TOP RIGS WITH OPEN SLOTS ({rankedTargets.length})
+                            </span>
+                            <span>Tap INSTALL to equip</span>
+                          </div>
+                          <div className="max-h-52 overflow-y-auto space-y-1 pr-0.5">
+                            {rankedTargets.slice(0, 25).map((item) => {
+                              const el = ELEMENT_BY_SYMBOL[item.rig.targetSymbol];
+                              const site = SITE_BY_ID[item.rig.siteId];
+                              return (
+                                <div
+                                  key={item.rig.id}
+                                  className="px-2 py-1.5 bg-[#1f2f40] border border-[#3a526c] flex items-center justify-between gap-2"
+                                >
+                                  <div className="min-w-0 leading-tight">
+                                    <div className="font-pixel text-[7px] text-[#f4f6f0] truncate">
+                                      {item.rig.targetSymbol} ({el?.name ?? item.rig.targetSymbol}) •{' '}
+                                      {site.shortName} #{item.rig.rigNumber}
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-x-2 text-xs text-[#a8c2dc] mt-0.5">
+                                      <span>Lv.{item.rig.level}</span>
+                                      <span className="text-[#ffe066]">
+                                        Slots {item.usedSlots}/{item.totalSlots}
+                                      </span>
+                                      <span className="inline-flex items-center gap-0.5">
+                                        <BoltIcon className="w-3 h-3 shrink-0" />
+                                        {item.powerMW} MW
+                                      </span>
+                                      <span className="text-[#62e37d]">
+                                        {item.ratePerMin >= 10
+                                          ? `${item.ratePerMin.toFixed(1)}/m`
+                                          : `${item.ratePerMin.toFixed(2)}/m`}
+                                      </span>
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onEquipRigModule(
+                                        item.rig.id,
+                                        item.firstEmptySlot,
+                                        comp.id
+                                      )
+                                    }
+                                    className="retro-btn retro-btn-green px-2 py-1 text-[7px] shrink-0"
+                                  >
+                                    INSTALL
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })}

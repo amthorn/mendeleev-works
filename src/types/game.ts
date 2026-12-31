@@ -87,6 +87,7 @@ export interface RigModuleEffect {
   speedBonus?: number; // e.g. 0.25 => +25% mining speed
   powerSavings?: number; // e.g. 0.20 => -20% MW draw
   powerDrawBonus?: number; // e.g. 0.15 => +15% MW draw (overclock trade-off)
+  bonusPowerMW?: number; // e.g. 15 => +15 MW municipal grid capacity while equipped
   heatReduction?: number; // e.g. 0.15 => -15% Accelerator heat generation
   autoSellBonus?: number; // e.g. 0.20 => +20% cash on rig auto-sell
   summary: string;
@@ -197,6 +198,7 @@ export interface MunicipalContract {
   title: string;
   flavor: string;
   requirements: { symbol: string; amount: number }[];
+  compoundRequirements?: { compoundId: CompoundId; amount: number }[];
   cashReward: number;
   reputationReward: number;
 }
@@ -220,6 +222,10 @@ export interface ToastNotice {
   kind: 'discovery' | 'cash' | 'upgrade' | 'info' | 'warn';
   title: string;
   subtitle?: string;
+  action?: {
+    label: string;
+    onClick: () => void;
+  };
 }
 
 export interface GameStats {

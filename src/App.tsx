@@ -29,6 +29,7 @@ import {
   buyNewRig,
   calculateOfflineProgress,
   canAffordCost,
+  canCompleteContract,
   completeContract,
   craftCompound,
   createInitialState,
@@ -55,6 +56,7 @@ import {
   setRigAutoSellThreshold,
   stepGame,
   toggleRigAutoSell,
+  ventAcceleratorCore,
 } from './engine/gameEngine';
 import type {
   CompoundId,
@@ -105,6 +107,7 @@ export function App() {
   const [saveResetNonce, setSaveResetNonce] = useState<number>(0);
   const [townSectionFocus, setTownSectionFocus] = useState<{
     section: 'skyline' | 'foundry';
+    compoundId?: CompoundId;
     nonce: number;
   } | null>(null);
   const [celebrationPhase, setCelebrationPhase] = useState<'fireworks' | 'modal' | null>(null);
@@ -255,7 +258,7 @@ export function App() {
     setToasts((prev) => [...prev.slice(-2), { ...toast, id }]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3200);
+    }, toast.action ? 4500 : 3200);
   }, []);
 
   const announceDiscoveries = useCallback(
@@ -560,6 +563,20 @@ export function App() {
     [pushToast]
   );
 
+  const handleVentCore = useCallback(() => {
+    const next = ventAcceleratorCore(stateRef.current);
+    if (!next) return;
+    stateRef.current = next;
+    setState(next);
+    saveGameState(next);
+    retroAudio.playVent();
+    telemetry.logUserAction(
+      'vent_accelerator_heat',
+      { heatAfter: Math.round(next.acceleratorHeat), source: 'core_banner' },
+      next
+    );
+  }, []);
+
   const handleBuyRig = useCallback(
     (siteId: SiteId, initialTarget: string) => {
       const res = buyNewRig(stateRef.current, siteId, initialTarget);
@@ -578,13 +595,23 @@ export function App() {
         res.nextState
       );
       const site = SITE_BY_ID[siteId];
+      const newRigId = res.newRig.id;
       pushToast({
         kind: 'upgrade',
         title: `${site.shortName} #${res.newRig.rigNumber} commissioned!`,
-        subtitle: `Assigned to mine ${res.newRig.targetSymbol} (${ELEMENT_BY_SYMBOL[res.newRig.targetSymbol].name}).`,
+        subtitle: `Mining ${res.newRig.targetSymbol} (${ELEMENT_BY_SYMBOL[res.newRig.targetSymbol].name}).`,
+        action: {
+          label: 'VIEW RIG ▸',
+          onClick: () => {
+            telemetry.logUserAction('jump_to_owned_rig', { siteId, source: 'buy_toast' }, stateRef.current);
+            setRigFocus({ rigId: newRigId, siteId, nonce: Date.now() });
+            switchTab('rigs', 'focus');
+            retroAudio.playTap();
+          },
+        },
       });
     },
-    [pushToast]
+    [pushToast, switchTab]
   );
 
   const handleBuyUpgrade = useCallback(
@@ -783,6 +810,16 @@ export function App() {
     retroAudio.playTap();
   }, [switchTab]);
 
+  const handleInspectCompound = useCallback(
+    (compoundId: CompoundId) => {
+      telemetry.logUserAction('jump_contract_to_compound', { compoundId }, stateRef.current);
+      setTownSectionFocus({ section: 'foundry', compoundId, nonce: Date.now() });
+      switchTab('town', 'focus');
+      retroAudio.playTap();
+    },
+    [switchTab]
+  );
+
   const handleCraftCompound = useCallback(
     (compoundId: CompoundId, qty: number) => {
       const res = craftCompound(stateRef.current, compoundId, qty);
@@ -950,7 +987,7 @@ export function App() {
   const powerOverload = usedMW > maxMW;
 
   const readyContractsCount = state.contracts.filter((c) =>
-    c.requirements.every((r) => (state.inventory[r.symbol] ?? 0) >= r.amount)
+    canCompleteContract(state, c)
   ).length;
 
   const readyLandmarksCount = LANDMARKS.filter(
@@ -1129,7 +1166,9 @@ export function App() {
           {toasts.map((t) => (
             <div
               key={t.id}
-              className={`px-3 py-2 border-3 border-[#182028] shadow-[0_4px_0_#0d151e] animate-pop ${
+              className={`px-3 py-2 border-3 border-[#182028] shadow-[0_4px_0_#0d151e] animate-pop flex items-center justify-between gap-2 ${
+                t.action ? 'pointer-events-auto' : ''
+              } ${
                 t.kind === 'discovery'
                   ? 'bg-[#d8f5de] text-[#0b2412]'
                   : t.kind === 'cash'
@@ -1137,8 +1176,23 @@ export function App() {
                   : 'bg-[#f8f7ee] text-[#182028]'
               }`}
             >
-              <div className="font-pixel text-[9px] leading-snug">▶ {t.title}</div>
-              {t.subtitle && <div className="text-sm opacity-90">{t.subtitle}</div>}
+              <div className="min-w-0">
+                <div className="font-pixel text-[9px] leading-snug">▶ {t.title}</div>
+                {t.subtitle && <div className="text-sm opacity-90">{t.subtitle}</div>}
+              </div>
+              {t.action && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const fn = t.action?.onClick;
+                    setToasts((prev) => prev.filter((item) => item.id !== t.id));
+                    fn?.();
+                  }}
+                  className="retro-btn retro-btn-blue px-2 py-1 text-[7px] shrink-0"
+                >
+                  {t.action.label}
+                </button>
+              )}
             </div>
           ))}
         </div>
@@ -1178,11 +1232,8 @@ export function App() {
               switchTab('shop', initialSection === 'utilities' ? 'top' : 'restore');
               retroAudio.playTap();
             }}
-            onGoToRigs={() => {
-              telemetry.logUserAction('tab_switch', { from: activeTab, to: 'rigs' }, stateRef.current);
-              switchTab('rigs', 'restore');
-            }}
             onGoToFoundry={handleGoToFoundry}
+            onVentCore={handleVentCore}
             onBoostRig={handleBoostRig}
             onSellRig={handleSellRig}
             onToggleRigAutoSell={handleToggleRigAutoSell}
@@ -1204,6 +1255,7 @@ export function App() {
               sectionFocus={townSectionFocus}
               onCraftCompound={handleCraftCompound}
               onSellCompound={handleSellCompound}
+              onEquipRigModule={handleEquipRigModule}
               onBuildLandmark={handleBuildLandmark}
               onInspectRequirement={handleInspectRequirement}
               onGoToRigs={() => {
@@ -1236,6 +1288,7 @@ export function App() {
               onCompleteContract={handleCompleteContract}
               onInspectElement={handleInspectElement}
               onInspectRequirement={handleInspectRequirement}
+              onInspectCompound={handleInspectCompound}
             />
           </TabPane>
         )}
