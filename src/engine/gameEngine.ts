@@ -1,5 +1,6 @@
 import { ELEMENTS, ELEMENT_BY_SYMBOL, ELEMENTS_BY_SITE } from '../data/elements';
 import {
+  COMPOUNDS,
   COMPOUND_BY_ID,
   LANDMARK_BY_ID,
 } from '../data/foundryConfig';
@@ -286,6 +287,16 @@ export function isAcceleratorSite(siteId: SiteId): boolean {
   return SITE_BY_ID[siteId]?.sector === 'accelerator';
 }
 
+export function getRigModulesBonusPowerMW(state: GameState): number {
+  let bonus = 0;
+  for (const rig of state.rigs) {
+    for (const modId of getRigActiveModules(rig)) {
+      bonus += COMPOUND_BY_ID[modId]?.moduleEffect.bonusPowerMW ?? 0;
+    }
+  }
+  return bonus;
+}
+
 export function getMaxPowerMW(state: GameState): number {
   return (
     BASE_POWER_CAPACITY_MW +
@@ -293,8 +304,26 @@ export function getMaxPowerMW(state: GameState): number {
     (state.upgrades.geothermal_plants ?? 0) * POWER_PER_GEOTHERMAL_MW +
     (state.upgrades.fission_reactors ?? 0) * POWER_PER_FISSION_MW +
     (state.upgrades.fusion_reactors ?? 0) * POWER_PER_FUSION_MW +
-    getLandmarkBonusPowerMW(state)
+    getLandmarkBonusPowerMW(state) +
+    getRigModulesBonusPowerMW(state)
   );
+}
+
+/**
+ * Running Particle Accelerators in the 50%-85% thermal sweet spot (without tripping 100% overheat)
+ * grants a +20% synthesis speed overclock bonus.
+ */
+export function isAcceleratorThermalSweetSpot(state: GameState): boolean {
+  return (
+    !state.acceleratorOverheated &&
+    state.acceleratorHeat >= 50 &&
+    state.acceleratorHeat <= 85 &&
+    state.rigs.some((r) => isAcceleratorSite(r.siteId))
+  );
+}
+
+export function getAcceleratorThermalSpeedMultiplier(state: GameState): number {
+  return isAcceleratorThermalSweetSpot(state) ? 1.2 : 1;
 }
 
 export function getTransmissionSavingsFactor(state: GameState): number {
@@ -378,10 +407,13 @@ export function getRigCycleSecForElement(
   const powerEff = getPowerEfficiency(state);
   const landmarkSpeed = getLandmarkGlobalSpeedMultiplier(state);
   const moduleSpeed = getRigModulesSpeedMultiplier(modules);
+  const thermalSpeed = isAcceleratorSite(siteId)
+    ? getAcceleratorThermalSpeedMultiplier(state)
+    : 1;
   return Math.max(
     3.0,
     (site.baseCycleSec * MINING_PACE_MULTIPLIER * elementFactor * drillFactor) /
-      (powerEff * landmarkSpeed * moduleSpeed)
+      (powerEff * landmarkSpeed * moduleSpeed * thermalSpeed)
   );
 }
 
@@ -575,17 +607,100 @@ export function getObtainableElements(state: GameState): string[] {
   return set.size > 0 ? Array.from(set) : ['Cu'];
 }
 
+export function canCompleteContract(
+  state: GameState,
+  contract: MunicipalContract
+): boolean {
+  for (const req of contract.requirements) {
+    if ((state.inventory[req.symbol] ?? 0) < req.amount) return false;
+  }
+  if (contract.compoundRequirements) {
+    for (const creq of contract.compoundRequirements) {
+      if ((state.compounds?.[creq.compoundId] ?? 0) < creq.amount) return false;
+    }
+  }
+  return true;
+}
+
 export function generateContract(
   state: GameState,
   avoidTitles: string[] = []
 ): MunicipalContract {
   const obtainable = getObtainableElements(state);
-  const discoveredObtainable = obtainable.filter((s) => state.discovered.includes(s));
+  const obtainableSet = new Set(obtainable);
+  const discoveredSet = new Set(state.discovered);
+  const discoveredObtainable = obtainable.filter((s) => discoveredSet.has(s));
   const pool = discoveredObtainable.length >= 2 ? discoveredObtainable : obtainable;
+
+  const repBonus = 1 + Math.min(1.25, state.stats.reputation / 900);
+  const availableTemplates = CONTRACT_TEMPLATES.filter((t) => !avoidTitles.includes(t.title));
+  const tpl =
+    availableTemplates[Math.floor(Math.random() * availableTemplates.length)] ??
+    CONTRACT_TEMPLATES[0];
+
+  // Mid/Late-game Foundry Alloy Orders (~35% chance once >= 15 elements discovered and a compound is craftable/owned)
+  if (state.discovered.length >= 15 && Math.random() < 0.35) {
+    const eligibleCompounds = COMPOUNDS.filter((c) => {
+      if ((state.compounds?.[c.id] ?? 0) > 0) return true;
+      return Object.keys(c.ingredients).every(
+        (sym) => discoveredSet.has(sym) || obtainableSet.has(sym)
+      );
+    });
+    if (eligibleCompounds.length > 0) {
+      // Weight toward the player's highest-tier unlocked compounds so late contracts stay lucrative
+      const sortedEligible = [...eligibleCompounds].sort((a, b) => b.tier - a.tier);
+      const topPool = sortedEligible.slice(0, Math.min(3, sortedEligible.length));
+      const chosen = topPool[Math.floor(Math.random() * topPool.length)];
+      const qty =
+        chosen.tier <= 2
+          ? 2 + Math.floor(Math.random() * 2) // 2-3
+          : chosen.tier === 3
+          ? 1 + Math.floor(Math.random() * 2) // 1-2
+          : 1 + (Math.random() < 0.35 ? 1 : 0); // 1-2
+
+      // Optionally pair with 1 raw element from the pool
+      const extraReq: { symbol: string; amount: number }[] = [];
+      if (pool.length > 0 && Math.random() < 0.5) {
+        const sym = pool[Math.floor(Math.random() * pool.length)];
+        const el = ELEMENT_BY_SYMBOL[sym];
+        if (el) {
+          const elQty = el.tier <= 2 ? 8 : el.tier === 3 ? 4 : 2;
+          extraReq.push({ symbol: sym, amount: elQty });
+        }
+      }
+
+      const compBase = chosen.baseSellValue * qty;
+      const elBase = extraReq.reduce(
+        (sum, r) => sum + (ELEMENT_BY_SYMBOL[r.symbol]?.baseValue ?? 0) * r.amount,
+        0
+      );
+      // Pays 2.2x-2.6x compound base sell value (beating straight Foundry liquidation!)
+      const cashReward = Math.max(
+        400,
+        Math.round((compBase * (2.2 + Math.random() * 0.4) + elBase * 2.0) * repBonus)
+      );
+      const reputationReward = 18 + chosen.tier * 10;
+
+      return {
+        id: `c_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        title: `Foundry Order: ${tpl.title}`,
+        flavor: `Priority municipal alloy requisition for ${chosen.name} (${chosen.formula}).`,
+        requirements: extraReq,
+        compoundRequirements: [{ compoundId: chosen.id, amount: qty }],
+        cashReward,
+        reputationReward,
+      };
+    }
+  }
 
   const picked: string[] = [];
   const targetCount = pool.length >= 3 && Math.random() > 0.2 ? 2 : 1;
-  const candidates = [...pool].sort(() => Math.random() - 0.5);
+  // Slightly bias late-game contracts toward higher-tier discovered elements so payouts stay relevant
+  const candidates = [...pool].sort((a, b) => {
+    const tierDiff =
+      (ELEMENT_BY_SYMBOL[b]?.tier ?? 1) - (ELEMENT_BY_SYMBOL[a]?.tier ?? 1);
+    return Math.random() < 0.45 ? tierDiff : Math.random() - 0.5;
+  });
 
   for (const sym of candidates) {
     if (picked.length >= targetCount) break;
@@ -596,8 +711,8 @@ export function generateContract(
   const requirements = picked.map((sym) => {
     const el = ELEMENT_BY_SYMBOL[sym];
     const baseQty =
-      el.tier === 1 ? 8 : el.tier === 2 ? 5 : el.tier === 3 ? 3 : el.tier === 4 ? 2 : 1;
-    const scale = Math.max(1, Math.floor(1 + state.discovered.length / 45));
+      el.tier === 1 ? 8 : el.tier === 2 ? 5 : el.tier === 3 ? 4 : el.tier === 4 ? 3 : 2;
+    const scale = Math.max(1, Math.floor(1 + state.discovered.length / 40));
     const amount = Math.max(
       1,
       Math.round(baseQty * scale * (0.8 + Math.random() * 0.55))
@@ -609,18 +724,24 @@ export function generateContract(
     (sum, r) => sum + ELEMENT_BY_SYMBOL[r.symbol].baseValue * r.amount,
     0
   );
-  const repBonus = 1 + Math.min(0.65, state.stats.reputation / 900);
+  const maxTier = Math.max(...requirements.map((r) => ELEMENT_BY_SYMBOL[r.symbol].tier));
+  // Stronger payout scaling in Sectors 3-5 so contracts remain a rewarding primary cash source
+  const tierMultiplier =
+    maxTier <= 1
+      ? 1.7
+      : maxTier === 2
+      ? 2.1
+      : maxTier === 3
+      ? 2.7
+      : maxTier === 4
+      ? 3.4
+      : 4.2;
+  const progressMult = 1 + (state.discovered.length / 118) * 0.85;
   const cashReward = Math.max(
     45,
-    Math.round(baseSum * (1.6 + Math.random() * 0.3) * repBonus)
+    Math.round(baseSum * (tierMultiplier + Math.random() * 0.35) * progressMult * repBonus)
   );
-  const maxTier = Math.max(...requirements.map((r) => ELEMENT_BY_SYMBOL[r.symbol].tier));
-  const reputationReward = 8 + maxTier * 6;
-
-  const availableTemplates = CONTRACT_TEMPLATES.filter((t) => !avoidTitles.includes(t.title));
-  const tpl =
-    availableTemplates[Math.floor(Math.random() * availableTemplates.length)] ??
-    CONTRACT_TEMPLATES[0];
+  const reputationReward = 10 + maxTier * 8;
 
   return {
     id: `c_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -856,7 +977,9 @@ export function stepGame(state: GameState, deltaSec: number, now = Date.now()): 
   if (accelRigs.length > 0) {
     const heatCool = getAcceleratorCoolingPerSec(state);
     if (accelOverheated) {
-      accelHeat = Math.max(0, accelHeat - deltaSec * (9 + heatCool));
+      // Emergency thermal shutdown cools passively at a capped rate (~7-15s) unless actively vented
+      const passiveRecoveryRate = 3.5 + Math.min(8, heatCool * 0.12);
+      accelHeat = Math.max(0, accelHeat - deltaSec * passiveRecoveryRate);
       if (accelHeat <= 20) accelOverheated = false;
     } else {
       const heatGen = getAcceleratorHeatGenPerSec(state);
@@ -974,6 +1097,21 @@ export function stepGame(state: GameState, deltaSec: number, now = Date.now()): 
   return { nextState, newDiscoveries, discoveryBonusEarned, autoSoldCash, harvestedRigIds };
 }
 
+/**
+ * Manually vents the Cyclotron core (-35% heat, free) either to clear an overheat
+ * or to keep Accelerators riding inside the 50%-85% thermal sweet spot.
+ */
+export function ventAcceleratorCore(state: GameState): GameState | null {
+  if (!state.rigs.some((r) => isAcceleratorSite(r.siteId))) return null;
+  if (state.acceleratorHeat <= 0 && !state.acceleratorOverheated) return null;
+  const cooled = Math.max(0, state.acceleratorHeat - 35);
+  return {
+    ...state,
+    acceleratorHeat: cooled,
+    acceleratorOverheated: state.acceleratorOverheated ? cooled > 20 : false,
+  };
+}
+
 export function getRigBoostCost(state: GameState, rig: OwnedRig): number {
   if (isAcceleratorSite(rig.siteId) && state.acceleratorOverheated) return 0;
   const targetEl = ELEMENT_BY_SYMBOL[rig.targetSymbol];
@@ -1000,7 +1138,7 @@ export function boostRig(state: GameState, rigId: string): BoostResult {
   }
 
   if (isAcceleratorSite(rig.siteId) && state.acceleratorOverheated) {
-    const cooled = Math.max(0, state.acceleratorHeat - 28);
+    const cooled = Math.max(0, state.acceleratorHeat - 35);
     return {
       nextState: {
         ...state,
@@ -1449,15 +1587,24 @@ export function completeContract(
   if (idx === -1) return null;
   const contract = state.contracts[idx];
 
-  for (const req of contract.requirements) {
-    if ((state.inventory[req.symbol] ?? 0) < req.amount) return null;
-  }
+  if (!canCompleteContract(state, contract)) return null;
 
   const nextInv = { ...state.inventory };
   let totalDelivered = 0;
   for (const req of contract.requirements) {
     nextInv[req.symbol] = (nextInv[req.symbol] ?? 0) - req.amount;
     totalDelivered += req.amount;
+  }
+
+  const nextCompounds: Partial<Record<CompoundId, number>> = { ...(state.compounds ?? {}) };
+  if (contract.compoundRequirements) {
+    for (const creq of contract.compoundRequirements) {
+      nextCompounds[creq.compoundId] = Math.max(
+        0,
+        (nextCompounds[creq.compoundId] ?? 0) - creq.amount
+      );
+      totalDelivered += creq.amount;
+    }
   }
 
   const cashEarned = Math.round(contract.cashReward * getCashYieldMultiplier(state));
@@ -1467,6 +1614,7 @@ export function completeContract(
     ...state,
     cash: state.cash + cashEarned,
     inventory: nextInv,
+    compounds: nextCompounds,
     stats: {
       ...state.stats,
       totalCashEarned: state.stats.totalCashEarned + cashEarned,

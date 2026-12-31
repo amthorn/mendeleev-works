@@ -22,6 +22,7 @@ import {
   getRigsBySite,
   getUsedPowerMW,
   isAcceleratorSite,
+  isAcceleratorThermalSweetSpot,
 } from '../engine/gameEngine';
 import type {
   CompoundId,
@@ -66,8 +67,8 @@ interface WorksTabProps {
   onClearShopFocus: () => void;
   onClearRigFocus: () => void;
   onGoToShop: (initialSection?: 'rigs' | 'utilities') => void;
-  onGoToRigs: () => void;
   onGoToFoundry: () => void;
+  onVentCore: () => void;
   onBoostRig: (rigId: string) => void;
   onSellRig: (rigId: string) => void;
   onToggleRigAutoSell: (rigId: string) => void;
@@ -94,8 +95,8 @@ export function WorksTab({
   onClearShopFocus,
   onClearRigFocus,
   onGoToShop,
-  onGoToRigs,
   onGoToFoundry,
+  onVentCore,
   onBoostRig,
   onSellRig,
   onToggleRigAutoSell,
@@ -563,13 +564,20 @@ export function WorksTab({
             const heatCool = getAcceleratorCoolingPerSec(state);
             const netHeat = heatGen - heatCool;
             const isHeating = netHeat > 0.05;
+            const inSweetSpot = isAcceleratorThermalSweetSpot(state);
+            const canVentNow = state.acceleratorOverheated || state.acceleratorHeat >= 50;
             return (
               <div className="retro-box px-3 py-2 space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-1.5 text-base">
                   <span className="font-pixel text-[8px] sm:text-[9px] text-[#cc2936]">
                     CYCLOTRON CORE TEMP
                   </span>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {inSweetSpot && (
+                      <span className="px-1.5 py-0.5 bg-[#ffe066] border border-[#7a4b00] font-pixel text-[6px] text-[#211604]">
+                        ⚡ SWEET SPOT: +20% SPEED
+                      </span>
+                    )}
                     <span
                       className={`px-1.5 py-0.5 border font-pixel text-[6px] ${
                         isHeating
@@ -587,35 +595,56 @@ export function WorksTab({
                     </span>
                   </div>
                 </div>
-                <div className="gauge-track">
+                <div className="gauge-track relative">
                   <div
                     className={
-                      state.acceleratorHeat > 75
+                      state.acceleratorOverheated || state.acceleratorHeat > 85
                         ? 'gauge-fill-red'
-                        : state.acceleratorHeat > 45
+                        : inSweetSpot
                         ? 'gauge-fill-yellow'
                         : 'gauge-fill-green'
                     }
                     style={{ width: `${Math.round(state.acceleratorHeat)}%` }}
                   />
+                  {/* 50%-85% Optimal Thermal Sweet Spot Zone Markers */}
+                  <div
+                    aria-hidden="true"
+                    title="Optimal 50%-85% Thermal Sweet Spot (+20% Accelerator Speed)"
+                    className="pointer-events-none absolute top-0 bottom-0 border-x-2 border-dashed border-[#ffe066]/90 bg-[#ffe066]/10"
+                    style={{ left: '50%', width: '35%' }}
+                  />
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs text-[#506070]">
                   <span>
                     Heat Gen: <strong className="text-[#cc2936]">{heatGen.toFixed(1)}/s</strong> •
-                    Cooling: <strong className="text-[#2968b8]">{heatCool.toFixed(1)}/s</strong>
+                    Cooling: <strong className="text-[#2968b8]">{heatCool.toFixed(1)}/s</strong> •
+                    50–85% = <strong className="text-[#99610b]">+20% Speed</strong>
                   </span>
-                  {isHeating && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShopSection('utilities');
-                        onGoToShop('utilities');
-                      }}
-                      className="text-[#2968b8] font-bold underline cursor-pointer"
-                    >
-                      Upgrade Cooling in Shop ▸
-                    </button>
-                  )}
+                  <div className="flex items-center gap-2">
+                    {canVentNow && (
+                      <button
+                        type="button"
+                        onClick={onVentCore}
+                        className={`retro-btn px-2 py-1 text-[7px] ${
+                          state.acceleratorOverheated ? 'retro-btn-red' : 'retro-btn-gold'
+                        }`}
+                      >
+                        VENT CORE (-35%)
+                      </button>
+                    )}
+                    {isHeating && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShopSection('utilities');
+                          onGoToShop('utilities');
+                        }}
+                        className="text-[#2968b8] font-bold underline cursor-pointer"
+                      >
+                        Upgrade Cooling ▸
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             );
@@ -802,11 +831,32 @@ export function WorksTab({
                               <BoltIcon className="w-4 h-4 shrink-0" />
                               {site.basePowerMW} MW
                             </span>
-                            {isAcceleratorSite(site.id) && (
-                              <span className="font-bold text-[#a61c3c]">
-                                Heat: +{getRigHeatGenForLevel(state, site.id, 1).toFixed(1)}/s
-                              </span>
-                            )}
+                            {isAcceleratorSite(site.id) && (() => {
+                              const addHeat = getRigHeatGenForLevel(state, site.id, 1);
+                              const projNet =
+                                getAcceleratorHeatGenPerSec(state) +
+                                addHeat -
+                                getAcceleratorCoolingPerSec(state);
+                              const willHeat = projNet > 0.05;
+                              return (
+                                <>
+                                  <span className="font-bold text-[#a61c3c]">
+                                    Heat: +{addHeat.toFixed(1)}/s
+                                  </span>
+                                  <span
+                                    className={`px-1.5 py-0.5 border font-pixel text-[6px] leading-none self-center ${
+                                      willHeat
+                                        ? 'bg-[#ffe0e3] border-[#cc2936] text-[#9c1a25]'
+                                        : 'bg-[#d8f5de] border-[#0c4a1c] text-[#04240d]'
+                                    }`}
+                                  >
+                                    {willHeat
+                                      ? `NET +${projNet.toFixed(1)}/s ▲`
+                                      : `NET STABLE (${Math.abs(projNet).toFixed(1)}/s SPARE)`}
+                                  </span>
+                                </>
+                              );
+                            })()}
                             <span>
                               Collected:{' '}
                               <strong className="text-[#1c8a3b]">
@@ -893,7 +943,13 @@ export function WorksTab({
                               onClick={() => {
                                 onBuyRig(site.id, selectedEl.symbol);
                                 onClearShopFocus();
-                                onGoToRigs();
+                                // Clear manual selection so the picker auto-advances to the next unmined element
+                                setShopSelectedTarget((prev) => {
+                                  if (!(site.id in prev)) return prev;
+                                  const next = { ...prev };
+                                  delete next[site.id];
+                                  return next;
+                                });
                               }}
                               disabled={!canBuy}
                               className={`retro-btn w-full mt-2.5 py-2.5 text-[9px] ${

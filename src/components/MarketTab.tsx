@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react';
 import { CATEGORY_META, ELEMENTS, ELEMENT_BY_SYMBOL } from '../data/elements';
+import { COMPOUND_BY_ID } from '../data/foundryConfig';
 import { getRankForReputation } from '../data/gameConfig';
 import {
   MARKET_TICK_MS,
+  canCompleteContract,
   getCashYieldMultiplier,
   getElementMarketPrice,
 } from '../engine/gameEngine';
-import type { GameState } from '../types/game';
+import type { CompoundId, GameState } from '../types/game';
 import { formatCash, formatCount } from '../utils/format';
 import { telemetry } from '../utils/telemetry';
 import { MarketChartPanel } from './MarketChartPanel';
@@ -18,6 +20,7 @@ interface MarketTabProps {
   onCompleteContract: (contractId: string) => void;
   onInspectElement: (symbol: string) => void;
   onInspectRequirement: (symbol: string) => void;
+  onInspectCompound: (compoundId: CompoundId) => void;
 }
 
 export function MarketTab({
@@ -27,6 +30,7 @@ export function MarketTab({
   onCompleteContract,
   onInspectElement,
   onInspectRequirement,
+  onInspectCompound,
 }: MarketTabProps) {
   const [marketSort, setMarketSort] = useState<'owned' | 'hot' | 'value'>('owned');
   const [selectedChartSymbol, setSelectedChartSymbol] = useState<string>(
@@ -173,10 +177,11 @@ export function MarketTab({
 
         <div className="space-y-2.5">
           {state.contracts.map((contract) => {
-            const canDeliver = contract.requirements.every(
-              (r) => (state.inventory[r.symbol] ?? 0) >= r.amount
-            );
+            const canDeliver = canCompleteContract(state, contract);
             const payout = Math.round(contract.cashReward * cashYieldMult);
+            const hasCompounds = Boolean(
+              contract.compoundRequirements && contract.compoundRequirements.length > 0
+            );
 
             return (
               <div
@@ -207,6 +212,26 @@ export function MarketTab({
                 </div>
 
                 <div className="mt-2 flex flex-wrap gap-1.5">
+                  {contract.compoundRequirements?.map((creq) => {
+                    const have = state.compounds?.[creq.compoundId] ?? 0;
+                    const ok = have >= creq.amount;
+                    const comp = COMPOUND_BY_ID[creq.compoundId];
+                    if (!comp) return null;
+                    return (
+                      <button
+                        key={creq.compoundId}
+                        onClick={() => onInspectCompound(creq.compoundId)}
+                        title={`Craft ${comp.name} in Town → Foundry`}
+                        className={`px-2 py-0.5 border-2 text-sm font-bold cursor-pointer underline decoration-dotted underline-offset-2 transition-transform active:translate-y-0.5 hover:brightness-105 ${
+                          ok
+                            ? 'bg-[#2fd657] border-[#0c4a1c] text-[#04240d] shadow-[inset_0_2px_0_#9effb5,0_2px_0_#0c4a1c]'
+                            : 'bg-[#eb3b49] border-[#5c0b12] text-white shadow-[inset_0_2px_0_#ff9ca4,0_2px_0_#5c0b12]'
+                        }`}
+                      >
+                        {ok ? '✓ ' : '✗ '}⚙ {have}/{creq.amount} {comp.name} ({comp.formula}) ▸
+                      </button>
+                    );
+                  })}
                   {contract.requirements.map((req) => {
                     const have = state.inventory[req.symbol] ?? 0;
                     const ok = have >= req.amount;
@@ -236,7 +261,11 @@ export function MarketTab({
                     canDeliver ? 'retro-btn-green' : 'retro-btn-cream'
                   }`}
                 >
-                  {canDeliver ? `DELIVER FOR ${formatCash(payout)}` : 'MINE REQUIRED ELEMENTS'}
+                  {canDeliver
+                    ? `DELIVER FOR ${formatCash(payout)}`
+                    : hasCompounds
+                    ? 'CRAFT ALLOY & GATHER ITEMS'
+                    : 'MINE REQUIRED ELEMENTS'}
                 </button>
               </div>
             );
