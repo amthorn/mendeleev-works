@@ -42,7 +42,7 @@ import {
 
 const AUTO_SELL_PRESETS = [0, 10, 25, 50, 100, 200, 300];
 
-export type RigSortKey = 'progression' | 'atomic' | 'alpha' | 'speed' | 'mw';
+export type RigSortKey = 'progression' | 'atomic' | 'alpha' | 'speed' | 'stock' | 'mw';
 export type RigSortDir = 'asc' | 'desc';
 
 const SORT_OPTIONS: { key: RigSortKey; label: string; title: string }[] = [
@@ -50,6 +50,7 @@ const SORT_OPTIONS: { key: RigSortKey; label: string; title: string }[] = [
   { key: 'atomic', label: 'ATOMIC #', title: 'Order by element atomic number (Z)' },
   { key: 'alpha', label: 'A-Z', title: 'Order alphabetically by element name' },
   { key: 'speed', label: 'SPEED', title: 'Order by mining rate (/m)' },
+  { key: 'stock', label: 'STOCK', title: 'Order by current element stockpile count' },
   { key: 'mw', label: 'MW', title: 'Order by power draw (MW)' },
 ];
 

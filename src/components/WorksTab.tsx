@@ -54,6 +54,7 @@ const DEFAULT_SORT_DIR_BY_KEY: Record<RigSortKey, RigSortDir> = {
   atomic: 'asc',
   alpha: 'asc',
   speed: 'desc',
+  stock: 'desc',
   mw: 'desc',
 };
 
@@ -147,7 +148,7 @@ export function WorksTab({
       const raw = localStorage.getItem(RIG_SORT_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as { key?: unknown; dir?: unknown };
-        const validKeys: RigSortKey[] = ['progression', 'atomic', 'alpha', 'speed', 'mw'];
+        const validKeys: RigSortKey[] = ['progression', 'atomic', 'alpha', 'speed', 'stock', 'mw'];
         const key = validKeys.includes(parsed.key as RigSortKey)
           ? (parsed.key as RigSortKey)
           : 'progression';
@@ -458,6 +459,9 @@ export function WorksTab({
           break;
         case 'speed':
           cmp = a.totalRate - b.totalRate;
+          break;
+        case 'stock':
+          cmp = (state.inventory[a.el.symbol] ?? 0) - (state.inventory[b.el.symbol] ?? 0);
           break;
         case 'mw':
           cmp = a.totalMW - b.totalMW;
