@@ -17,7 +17,7 @@ export const SITES: SiteDef[] = [
     name: 'Surface Quarry Rig',
     shortName: 'Surface Quarry',
     tagline: 'Open-pit iron, copper, carbon & oxide ore seams.',
-    baseCycleSec: 2.0,
+    baseCycleSec: 1.0,
     basePowerMW: 4,
     maxLevel: 5,
     maxRigs: 10,
@@ -32,7 +32,7 @@ export const SITES: SiteDef[] = [
     name: 'Bauxite & Silica Pit',
     shortName: 'Bauxite Pit',
     tagline: 'Clay-rich open pit yielding Al, Si, Ca & Sulfur.',
-    baseCycleSec: 2.3,
+    baseCycleSec: 1.2,
     basePowerMW: 5,
     maxLevel: 5,
     maxRigs: 8,
@@ -47,7 +47,7 @@ export const SITES: SiteDef[] = [
     name: 'Galena & Tin Shaft',
     shortName: 'Galena Shaft',
     tagline: 'Timber-braced shaft tapping P, Zn, Sn & Lead.',
-    baseCycleSec: 2.6,
+    baseCycleSec: 1.75,
     basePowerMW: 7,
     maxLevel: 5,
     maxRigs: 8,
@@ -62,7 +62,7 @@ export const SITES: SiteDef[] = [
     name: 'Ferro-Alloy Mine',
     shortName: 'Alloy Mine',
     tagline: 'Hard-rock vein extracting Cr, Mn, Co & Nickel.',
-    baseCycleSec: 3.2,
+    baseCycleSec: 2.15,
     basePowerMW: 9,
     maxLevel: 5,
     maxRigs: 8,
@@ -77,7 +77,7 @@ export const SITES: SiteDef[] = [
     name: 'Silver & Barite Vein',
     shortName: 'Silver Vein',
     tagline: 'Hydrothermal lode bearing Ag, Ba, Hg & Bismuth.',
-    baseCycleSec: 4.1,
+    baseCycleSec: 2.75,
     basePowerMW: 12,
     maxLevel: 5,
     maxRigs: 8,
@@ -109,7 +109,7 @@ export const SITES: SiteDef[] = [
     name: 'Brine Evaporation Pond',
     shortName: 'Brine Pond',
     tagline: 'Sun-baked salt pans concentrating H, Na, Cl & Mg.',
-    baseCycleSec: 2.6,
+    baseCycleSec: 1.35,
     basePowerMW: 7,
     maxLevel: 5,
     maxRigs: 8,
@@ -124,7 +124,7 @@ export const SITES: SiteDef[] = [
     name: 'Lithium & Potash Pan',
     shortName: 'Lithium Pan',
     tagline: 'Alkaline desert basin harvesting Li, K, B & Fluorine.',
-    baseCycleSec: 3.1,
+    baseCycleSec: 2.1,
     basePowerMW: 10,
     maxLevel: 5,
     maxRigs: 8,
@@ -139,7 +139,7 @@ export const SITES: SiteDef[] = [
     name: 'Halide Brine Condenser',
     shortName: 'Halide Vat',
     tagline: 'Pressurized brine vats yielding Br, I, Rb & Strontium.',
-    baseCycleSec: 4.3,
+    baseCycleSec: 2.85,
     basePowerMW: 14,
     maxLevel: 5,
     maxRigs: 8,
@@ -201,7 +201,7 @@ export const SITES: SiteDef[] = [
     name: 'Air-Liquefaction Tower',
     shortName: 'Air Tower',
     tagline: 'Cryogenic distillation column drawing N, He, Ne & Ar.',
-    baseCycleSec: 4.0,
+    baseCycleSec: 2.7,
     basePowerMW: 18,
     maxLevel: 5,
     maxRigs: 8,
@@ -518,15 +518,24 @@ export function getUpgradeLevelCostMultiplier(nextLevel: number, maxLevel: numbe
 
 /**
  * Computes the cost to buy the next rig of a given type based on tier and how many the player already owns.
- * Tier 1 base costs stay unchanged while higher tiers scale exponentially up to 5x, and duplicate copies scale exponentially.
+ * - Tier 1 base costs stay unchanged while higher tiers scale exponentially up to 5x.
+ * - Covering a site's initial 3-4 compatible elements uses a gentle ramp (1.22x cash / 1.12x elements),
+ *   discounting both free starter Surface Quarry rigs (Cu & Fe).
+ * - Stacking extra duplicate rigs beyond the site's compatible element count applies steep exponential scaling (1.85x cash / 1.4x elements).
  */
 export function getBuyRigCost(siteId: SiteId, ownedCount: number): ResourceCost {
   const def = SITE_BY_ID[siteId];
-  const scaleExp = siteId === 'surface_quarry' ? Math.max(0, ownedCount - 1) : ownedCount;
+  const compatibleCount = Math.max(1, ELEMENTS_BY_SITE[siteId]?.length ?? 4);
+  const starterCount = siteId === 'surface_quarry' ? 2 : 0;
+  const paidCount = Math.max(0, ownedCount - starterCount);
+  const maxCoverageSteps = Math.max(0, compatibleCount - starterCount - 1);
+  const coverageSteps = Math.min(paidCount, maxCoverageSteps);
+  const stackSteps = Math.max(0, paidCount - maxCoverageSteps);
+
   const tierCashMult = getTierCostMultiplier(def.tier);
-  const copyCashMult = Math.pow(1.85, scaleExp);
+  const copyCashMult = Math.pow(1.22, coverageSteps) * Math.pow(1.85, stackSteps);
   const tierElementMult = Math.pow(1.5, (def.tier - 1) / 4);
-  const copyElementMult = Math.pow(1.4, scaleExp);
+  const copyElementMult = Math.pow(1.12, coverageSteps) * Math.pow(1.4, stackSteps);
 
   const elements: Record<string, number> = {};
   if (def.baseBuyCost.elements) {
@@ -740,14 +749,14 @@ export const UPGRADES: UpgradeDef[] = [
     shortDesc: 'Speeds up all mining rig cycles (-9%/lv) & boosts bonus yield chance.',
     effectSummary: (lvl) => `-${Math.min(45, lvl * 9)}% Cycle Time • +${lvl * 20}% Extra Unit`,
     maxLevel: 5,
-    keyElements: ['Fe', 'C', 'W', 'Ti'],
+    keyElements: ['Fe', 'Cu', 'W', 'Ti'],
     getCost: (nextLevel): ResourceCost => {
+      if (nextLevel === 1) {
+        return { cash: 100, elements: { Fe: 8, Cu: 6 } };
+      }
       const cash = roundCleanCash(
         180 * Math.pow(2.35, nextLevel - 1) * getUpgradeLevelCostMultiplier(nextLevel, 5)
       );
-      if (nextLevel === 1) {
-        return { cash, elements: { Fe: 14, C: 14, Cu: 10 } };
-      }
       return {
         cash,
         elements: {
