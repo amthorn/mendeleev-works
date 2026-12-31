@@ -44,6 +44,7 @@ import {
 } from './PixelIcons';
 import {
   ProductionLedger,
+  type FleetUpgradeFilter,
   type RigSortDir,
   type RigSortKey,
 } from './ProductionLedger';
@@ -120,6 +121,7 @@ export function WorksTab({
   const [showFullyMinedShopRigs, setShowFullyMinedShopRigs] = useState<boolean>(false);
   const [showLockedShopRigs, setShowLockedShopRigs] = useState<boolean>(false);
   const [fleetSectorFilter, setFleetSectorFilter] = useState<'all' | SectorId>('all');
+  const [fleetUpgradeFilter, setFleetUpgradeFilter] = useState<FleetUpgradeFilter>('all');
   const [openConfigRigs, setOpenConfigRigs] = useState<Record<string, boolean>>({});
   const [openUpgradeRigs, setOpenUpgradeRigs] = useState<Record<string, boolean>>({});
   const [selectedModuleSlot, setSelectedModuleSlot] = useState<Record<string, number>>({});
@@ -182,6 +184,17 @@ export function WorksTab({
       );
     }
     setFleetSectorFilter(nextSector);
+  };
+
+  const handleSelectFleetUpgradeFilter = (nextFilter: FleetUpgradeFilter) => {
+    if (nextFilter !== fleetUpgradeFilter) {
+      telemetry.logUserAction(
+        'fleet_upgrade_filter',
+        { from: fleetUpgradeFilter, to: nextFilter },
+        state
+      );
+    }
+    setFleetUpgradeFilter(nextFilter);
   };
 
   useLayoutEffect(() => {
@@ -391,6 +404,7 @@ export function WorksTab({
   useEffect(() => {
     if (!rigFocus || mode !== 'rigs') return;
     setFleetSectorFilter('all');
+    setFleetUpgradeFilter('all');
     const focusedRig = state.rigs.find((r) => r.id === rigFocus.rigId);
     if (focusedRig) {
       setExpandedElements((prev) => {
@@ -480,7 +494,7 @@ export function WorksTab({
   const dirMult = rigSort.dir === 'asc' ? 1 : -1;
   const siteOrderMap = new Map<SiteId, number>(SITES.map((s, idx) => [s.id, idx]));
 
-  const elementGroups = Array.from(elementGroupsMap.values())
+  const sectorElementGroups = Array.from(elementGroupsMap.values())
     .map((g) => {
       const sortedRigs = [...g.rigs].sort((a, b) => {
         if (rigSort.key === 'speed') {
@@ -510,10 +524,13 @@ export function WorksTab({
         }
         return a.rigNumber - b.rigNumber;
       });
+      const allRigsMaxed =
+        sortedRigs.length > 0 && sortedRigs.every((rig) => rig.level >= g.site.maxLevel);
       return {
         el: g.el,
         site: g.site,
         rigs: sortedRigs,
+        allRigsMaxed,
         totalRate: g.totalRate,
         totalProfit: g.totalProfit,
         totalMW: g.totalMW,
@@ -549,8 +566,24 @@ export function WorksTab({
       }
       if (Math.abs(cmp) > 1e-6) return cmp * dirMult;
       return a.el.z - b.el.z;
+    });
+
+  const maxedElementGroupCount = sectorElementGroups.filter((g) => g.allRigsMaxed).length;
+  const upgradeFilterCounts = {
+    all: sectorElementGroups.length,
+    upgradeable: sectorElementGroups.length - maxedElementGroupCount,
+    maxed: maxedElementGroupCount,
+  };
+
+  const elementGroups = sectorElementGroups
+    .filter((g) => {
+      if (fleetUpgradeFilter === 'maxed') return g.allRigsMaxed;
+      if (fleetUpgradeFilter === 'upgradeable') return !g.allRigsMaxed;
+      return true;
     })
     .map(({ el, site, rigs }) => ({ el, site, rigs }));
+
+  const visibleRigCount = elementGroups.reduce((sum, g) => sum + g.rigs.length, 0);
 
   const setAllVisibleElementsExpanded = (expanded: boolean) => {
     telemetry.logUserAction(
@@ -737,9 +770,12 @@ export function WorksTab({
           <ProductionLedger
             state={state}
             elementGroups={elementGroups}
-            visibleRigCount={visibleFleetRigs.length}
+            visibleRigCount={visibleRigCount}
             fleetSectorFilter={fleetSectorFilter}
             onSelectSectorFilter={handleSelectFleetSectorFilter}
+            fleetUpgradeFilter={fleetUpgradeFilter}
+            onSelectUpgradeFilter={handleSelectFleetUpgradeFilter}
+            upgradeFilterCounts={upgradeFilterCounts}
             sortKey={rigSort.key}
             sortDir={rigSort.dir}
             onSelectSortKey={handleSelectSortKey}
