@@ -4,7 +4,7 @@ Generate crisp 64-bit retro pixel art sprites for post-118 Endgame systems:
 1. public/sprites/megaproject-icons.png     (192x64, 3x1 icons for the 3 World's Fair Mega-Projects)
 2. public/sprites/skyline-megaprojects.png  (320x1392, 12 layered 320x116 skyline overlays: 3 projects x 4 stages)
 3. public/sprites/period8-sheet.png         (256x128, 4x2 icons for speculative Period 8 elements 119-126)
-4. public/sprites/trophies-sheet.png        (320x128, 5x2 icons for all 10 Municipal Accreditation Trophies)
+4. public/sprites/trophies-sheet.png        (320x192, 5x3 icons for all 13 Municipal Accreditation Trophies)
 """
 import math
 import os
@@ -33,6 +33,9 @@ TROPHY_IDS = [
     'grand_capital',
     'worlds_fair_patron',
     'island_of_stability',
+    'centimillionaire_utility',
+    'self_driving_utility',
+    'total_infrastructure',
 ]
 
 
@@ -334,6 +337,9 @@ def draw_trophy_icon(tid: str) -> Image.Image:
         'grand_capital': ('#3e1b6e', '#c78cff'),
         'worlds_fair_patron': ('#6e4c06', '#fff08a'),
         'island_of_stability': ('#6e1446', '#ff70a6'),
+        'centimillionaire_utility': ('#593104', '#fff08a'),
+        'self_driving_utility': ('#0b4728', '#4ef09a'),
+        'total_infrastructure': ('#122e66', '#7aa6ff'),
     }
     bg_em, fg_em = emblem_colors[tid]
     c.circle(32, 28, 10, OUTLINE_DARK)
@@ -370,6 +376,24 @@ def draw_trophy_icon(tid: str) -> Image.Image:
         c.ellipse(32, 28, 7, 3, fg_em)
         c.ellipse(32, 28, 3, 7, fg_em)
         c.circle(32, 28, 2, WHITE)
+    elif tid == 'centimillionaire_utility':
+        # Pyramid of gleaming gold bullion ingots + glint
+        c.rect(26, 30, 12, 3, fg_em)
+        c.rect(27, 26, 10, 3, '#ffd166')
+        c.rect(29, 22, 6, 3, WHITE)
+    elif tid == 'self_driving_utility':
+        # Automated twin-arrow cycle ring + green core
+        c.circle(32, 28, 6, fg_em)
+        c.circle(32, 28, 4, bg_em)
+        c.rect(31, 21, 3, 3, WHITE)
+        c.rect(30, 32, 3, 3, WHITE)
+        c.circle(32, 28, 2, fg_em)
+    elif tid == 'total_infrastructure':
+        # Full-height 3-bar utility grid / maxed infrastructure columns
+        c.rect(26, 24, 3, 9, fg_em)
+        c.rect(30, 22, 4, 11, WHITE)
+        c.rect(35, 24, 3, 9, fg_em)
+        c.rect(25, 33, 14, 2, '#ffe066')
 
     # Corner starlight glints
     c.rect(8, 8, 2, 2, '#ffe066')
@@ -403,8 +427,8 @@ def main():
         p8_sheet.paste(draw_period8_icon(spec), ((idx % 4) * 64, (idx // 4) * 64))
     p8_sheet.save('public/sprites/period8-sheet.png', optimize=True)
 
-    # 4. Trophies sheet (5x2 = 320x128)
-    tr_sheet = Image.new('RGBA', (320, 128), (0, 0, 0, 0))
+    # 4. Trophies sheet (5x3 = 320x192)
+    tr_sheet = Image.new('RGBA', (320, 192), (0, 0, 0, 0))
     for idx, tid in enumerate(TROPHY_IDS):
         tr_sheet.paste(draw_trophy_icon(tid), ((idx % 5) * 64, (idx // 5) * 64))
     tr_sheet.save('public/sprites/trophies-sheet.png', optimize=True)

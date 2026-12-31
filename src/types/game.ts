@@ -90,7 +90,10 @@ export type Period8Symbol = 'Uue' | 'Ubn' | 'Ubu' | 'Ubb' | 'Ubt' | 'Ubq' | 'Ubp
 export type TrophyId =
   | 'periodic_laureate'
   | 'million_dollar_utility'
+  | 'centimillionaire_utility'
+  | 'self_driving_utility'
   | 'grid_titan_10gw'
+  | 'total_infrastructure'
   | 'thermal_equilibrium'
   | 'all_green_fleet'
   | 'full_foundry_rigging'
@@ -296,6 +299,7 @@ export interface GameStats {
   compoundsCrafted?: number;
   compoundsCraftedById?: Partial<Record<CompoundId, number>>;
   peakAutoSellCashPerMin?: number;
+  peakAutoSellingRigs?: number;
   playTimeSec: number;
   reputation: number;
   lastOfflineSummary: {
