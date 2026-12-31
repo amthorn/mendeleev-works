@@ -4,6 +4,7 @@ import { ElementModal } from './components/ElementModal';
 import { MarketTab } from './components/MarketTab';
 import { MenuTab } from './components/MenuTab';
 import { OfflineModal } from './components/OfflineModal';
+import { Period8Modal } from './components/Period8Modal';
 import { PeriodicTableTab } from './components/PeriodicTableTab';
 import {
   BoltIcon,
@@ -17,25 +18,37 @@ import {
   TabTableIcon,
   TabTownIcon,
 } from './components/PixelIcons';
-import { TownTab } from './components/TownTab';
+import { TownTab, type TownSectionId } from './components/TownTab';
 import { WorksTab } from './components/WorksTab';
 import { ELEMENT_BY_SYMBOL, TOTAL_ELEMENTS } from './data/elements';
+import {
+  MEGA_PROJECTS,
+  MEGA_PROJECT_BY_ID,
+  PERIOD8_BY_SYMBOL,
+  PERIOD8_ELEMENTS,
+  TOTAL_PERIOD8_ELEMENTS,
+  TROPHY_BY_ID,
+} from './data/endgameConfig';
 import { COMPOUND_BY_ID, LANDMARKS, LANDMARK_BY_ID } from './data/foundryConfig';
 import { SITES, SITE_BY_ID, UPGRADES, UPGRADE_BY_ID } from './data/gameConfig';
 import {
   SAVE_STORAGE_KEY,
   boostRig,
   buildLandmark,
+  buildMegaProjectStage,
   buyNewRig,
   calculateOfflineProgress,
   canAffordCost,
   canCompleteContract,
+  canSynthesizePeriod8,
   completeContract,
   craftCompound,
   createInitialState,
   equipRigModule,
+  evaluateTrophies,
   getEffectiveBuyRigCost,
   getMaxPowerMW,
+  getMegaProjectStage,
   getRigLevelHeatFactor,
   getRigLevelPowerFactor,
   getRigModuleSlotCount,
@@ -56,6 +69,7 @@ import {
   sellRig,
   setRigAutoSellThreshold,
   stepGame,
+  synthesizePeriod8Element,
   toggleRigAutoSell,
   ventAcceleratorCore,
 } from './engine/gameEngine';
@@ -63,10 +77,13 @@ import type {
   CompoundId,
   GameState,
   LandmarkId,
+  MegaProjectId,
   OfflineReport,
+  Period8Symbol,
   SiteId,
   TabId,
   ToastNotice,
+  TrophyId,
   UpgradeId,
 } from './types/game';
 import { retroAudio } from './utils/audio';
@@ -107,7 +124,7 @@ export function App() {
   const [visitedTabs, setVisitedTabs] = useState<Partial<Record<TabId, true>>>({ rigs: true });
   const [saveResetNonce, setSaveResetNonce] = useState<number>(0);
   const [townSectionFocus, setTownSectionFocus] = useState<{
-    section: 'skyline' | 'foundry';
+    section: TownSectionId;
     compoundId?: CompoundId;
     nonce: number;
   } | null>(null);
@@ -120,6 +137,7 @@ export function App() {
     null
   );
   const [inspectedSymbol, setInspectedSymbol] = useState<string | null>(null);
+  const [selectedPeriod8Symbol, setSelectedPeriod8Symbol] = useState<Period8Symbol | null>(null);
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
@@ -333,6 +351,32 @@ export function App() {
     [pushToast]
   );
 
+  const announceTrophies = useCallback(
+    (trophyIds: TrophyId[], nextState: GameState) => {
+      if (trophyIds.length === 0) return;
+      retroAudio.playLandmark();
+      for (const tid of trophyIds) {
+        const def = TROPHY_BY_ID[tid];
+        if (!def) continue;
+        telemetry.logUserAction(
+          'trophy_unlocked',
+          { trophyId: tid, repEarned: def.reputationReward, totalTrophies: nextState.trophies?.length ?? 0 },
+          nextState
+        );
+      }
+      const first = TROPHY_BY_ID[trophyIds[0]];
+      const extra = trophyIds.length > 1 ? ` (+${trophyIds.length - 1} more)` : '';
+      if (first) {
+        pushToast({
+          kind: 'discovery',
+          title: `🏆 TROPHY EARNED: ${first.name}${extra}!`,
+          subtitle: `+${first.reputationReward} Rep • View in Town → Trophies`,
+        });
+      }
+    },
+    [pushToast]
+  );
+
   // Core wall-clock simulation loop + mobile/PWA background resume catch-up
   useEffect(() => {
     const syncElapsed = () => {
@@ -343,10 +387,16 @@ export function App() {
 
       if (elapsedSec >= 5) {
         // App was backgrounded, suspended, or throttled — catch up at 100% active rate
-        const { nextState, report } = calculateOfflineProgress(stateRef.current, now);
+        const { nextState: caughtUpState, report } = calculateOfflineProgress(stateRef.current, now);
+        const trophyEval = evaluateTrophies(caughtUpState);
+        const nextState = trophyEval.nextState;
         stateRef.current = nextState;
         setState(nextState);
         saveGameState(nextState);
+
+        if (trophyEval.newlyUnlocked.length > 0) {
+          announceTrophies(trophyEval.newlyUnlocked, nextState);
+        }
 
         if (report) {
           telemetry.logLifecycle(
@@ -381,17 +431,22 @@ export function App() {
       if (isAcceleratorThermalSweetSpot(res.nextState)) {
         sweetSpotSecRef.current += elapsedSec;
       }
-      stateRef.current = res.nextState;
-      setState(res.nextState);
-      saveGameState(res.nextState);
+      const trophyEval = evaluateTrophies(res.nextState);
+      const finalState = trophyEval.nextState;
+      stateRef.current = finalState;
+      setState(finalState);
+      saveGameState(finalState);
 
       if (res.newDiscoveries.length > 0) {
         announceDiscoveries(
           res.newDiscoveries,
-          res.nextState.discovered.length,
+          finalState.discovered.length,
           res.discoveryBonusEarned,
           'tick'
         );
+      }
+      if (trophyEval.newlyUnlocked.length > 0) {
+        announceTrophies(trophyEval.newlyUnlocked, finalState);
       }
     };
 
@@ -431,7 +486,7 @@ export function App() {
       window.removeEventListener('pagehide', persistTimestamp);
       window.removeEventListener('beforeunload', persistTimestamp);
     };
-  }, [announceDiscoveries]);
+  }, [announceDiscoveries, announceTrophies]);
 
   const handleBoostRig = useCallback(
     (rigId: string) => {
@@ -1035,6 +1090,103 @@ export function App() {
     [pushToast]
   );
 
+  const handleBuildMegaProjectStage = useCallback(
+    (projectId: MegaProjectId) => {
+      const prevCash = stateRef.current.cash;
+      const res = buildMegaProjectStage(stateRef.current, projectId);
+      if (!res) {
+        retroAudio.playError();
+        telemetry.logDebug(
+          'action_rejected',
+          { action: 'build_mega_project', projectId },
+          stateRef.current
+        );
+        return;
+      }
+      const cashSpent = Math.max(0, Math.round(prevCash - res.nextState.cash));
+      const trophyEval = evaluateTrophies(res.nextState);
+      const finalState = trophyEval.nextState;
+      stateRef.current = finalState;
+      setState(finalState);
+      saveGameState(finalState);
+      retroAudio.playLandmark();
+      telemetry.logUserAction(
+        'build_mega_project',
+        {
+          projectId,
+          newStage: res.newStage,
+          repEarned: res.repEarned,
+          cashSpent,
+        },
+        finalState
+      );
+      const def = MEGA_PROJECT_BY_ID[projectId];
+      const stageDef = def.stages[res.newStage - 1];
+      pushToast({
+        kind: 'discovery',
+        title: `✦ ${def.name} — STAGE ${res.newStage}/${def.stages.length}!`,
+        subtitle: `${stageDef?.perkSummary ?? ''} • +${res.repEarned} Rep`,
+      });
+      if (trophyEval.newlyUnlocked.length > 0) {
+        announceTrophies(trophyEval.newlyUnlocked, finalState);
+      }
+    },
+    [pushToast, announceTrophies]
+  );
+
+  const handleSynthesizePeriod8 = useCallback(
+    (symbol: Period8Symbol) => {
+      const prevCash = stateRef.current.cash;
+      const res = synthesizePeriod8Element(stateRef.current, symbol);
+      if (!res) {
+        retroAudio.playError();
+        telemetry.logDebug(
+          'action_rejected',
+          { action: 'synthesize_period8', symbol },
+          stateRef.current
+        );
+        return;
+      }
+      const cashSpent = Math.max(0, Math.round(prevCash - res.nextState.cash));
+      const trophyEval = evaluateTrophies(res.nextState);
+      const finalState = trophyEval.nextState;
+      stateRef.current = finalState;
+      setState(finalState);
+      saveGameState(finalState);
+      if (res.isNew) {
+        retroAudio.playCompletionFanfare();
+      } else {
+        retroAudio.playDiscovery();
+      }
+      telemetry.logUserAction(
+        'synthesize_period8',
+        {
+          symbol,
+          isNew: res.isNew,
+          repEarned: res.repEarned,
+          cashSpent,
+          triggeredOverheat: res.triggeredOverheat,
+          totalPeriod8: finalState.period8Discovered?.length ?? 0,
+        },
+        finalState
+      );
+      const def = PERIOD8_BY_SYMBOL[symbol];
+      pushToast({
+        kind: 'discovery',
+        title: `⚛ #${def.z} ${def.symbol} — ${def.name}${res.isNew ? ' DISCOVERED!' : ' SYNTHESIZED'}`,
+        subtitle: `${
+          res.isNew
+            ? `Period 8 (${finalState.period8Discovered?.length ?? 0}/${TOTAL_PERIOD8_ELEMENTS}) • +5% Speed & Cash`
+            : `Owned: ${finalState.period8Inventory?.[symbol] ?? 1}`
+        }${res.triggeredOverheat ? ' • CORE OVERHEATED!' : ''}`,
+      });
+      if (trophyEval.newlyUnlocked.length > 0) {
+        announceTrophies(trophyEval.newlyUnlocked, finalState);
+      }
+    },
+    [pushToast, announceTrophies]
+  );
+
   const startCompletionCelebration = useCallback((isReplay = false) => {
     setCelebrationRunId((n) => n + 1);
     setCelebrationPhase('fireworks');
@@ -1090,6 +1242,19 @@ export function App() {
     (l) => !hasLandmark(state, l.id) && canAffordCost(state, l.cost)
   ).length;
 
+  const readyMegaStagesCount = allElementsCollected
+    ? MEGA_PROJECTS.filter((p) => {
+        const st = getMegaProjectStage(state, p.id);
+        return st < p.stages.length && canAffordCost(state, p.stages[st].cost);
+      }).length
+    : 0;
+
+  const readyPeriod8Count = allElementsCollected
+    ? PERIOD8_ELEMENTS.filter((el) => canSynthesizePeriod8(state, el.symbol).ok).length
+    : 0;
+
+  const readyTownActionsCount = readyLandmarksCount + readyMegaStagesCount + readyPeriod8Count;
+
   const affordableShopTotal =
     SITES.filter((site) => {
       const owned = getRigsBySite(state, site.id).length;
@@ -1125,7 +1290,7 @@ export function App() {
       id: 'town',
       label: 'TOWN',
       icon: <TabTownIcon className="w-6 h-6 sm:w-7 sm:h-7" />,
-      badge: readyLandmarksCount,
+      badge: readyTownActionsCount,
       badgeColor: 'bg-[#ffe066] text-[#211604]',
     },
     {
@@ -1349,6 +1514,13 @@ export function App() {
               onSellCompound={handleSellCompound}
               onEquipRigModule={handleEquipRigModule}
               onBuildLandmark={handleBuildLandmark}
+              onBuildMegaProjectStage={handleBuildMegaProjectStage}
+              onSynthesizePeriod8={handleSynthesizePeriod8}
+              onVentCore={handleVentCore}
+              onInspectPeriod8={(sym) => {
+                setSelectedPeriod8Symbol(sym);
+                retroAudio.playTap();
+              }}
               onInspectRequirement={handleInspectRequirement}
               onGoToRigs={() => {
                 switchTab('rigs', 'restore');
@@ -1365,6 +1537,15 @@ export function App() {
               state={state}
               isActive={activeTab === 'table'}
               onInspectElement={handleInspectElement}
+              onInspectPeriod8={(sym) => {
+                setSelectedPeriod8Symbol(sym);
+                retroAudio.playTap();
+              }}
+              onOpenPeriod8Lab={() => {
+                setTownSectionFocus({ section: 'period8', nonce: Date.now() });
+                switchTab('town', 'top');
+                retroAudio.playTap();
+              }}
             />
           </TabPane>
         )}
@@ -1443,6 +1624,22 @@ export function App() {
           onJumpToOwnedRig={handleJumpToOwnedRig}
           onJumpToBuyRig={handleJumpToBuyRig}
           onClose={() => setInspectedSymbol(null)}
+        />
+      )}
+
+      {selectedPeriod8Symbol && (
+        <Period8Modal
+          symbol={selectedPeriod8Symbol}
+          state={state}
+          onClose={() => setSelectedPeriod8Symbol(null)}
+          onSynthesize={handleSynthesizePeriod8}
+          onVentCore={handleVentCore}
+          onInspectElement={handleInspectRequirement}
+          onInspectCompound={handleInspectCompound}
+          onInspectPeriod8={(sym) => {
+            setSelectedPeriod8Symbol(sym);
+            retroAudio.playTap();
+          }}
         />
       )}
 

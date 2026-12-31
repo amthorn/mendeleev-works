@@ -296,6 +296,17 @@ export function CompletionCelebration({
                 </div>
               </div>
 
+              <div className="retro-inset p-2.5 bg-[#f4f0ff] border-[#7b2cbf] space-y-1">
+                <div className="font-pixel text-[7px] text-[#7b2cbf]">
+                  ✦ POST-118 ENDGAME GOALS UNLOCKED!
+                </div>
+                <div className="text-sm text-[#182028] leading-snug">
+                  • <strong>World&apos;s Fair Mega-Projects</strong> (3 multi-stage skyline wonders)
+                  <br />• <strong>Period 8: Island of Stability</strong> (synthesize 119 Uue – 126 Ubh)
+                  <br />• <strong>Municipal Trophy Hall</strong> (10 system-mastery accreditations)
+                </div>
+              </div>
+
               <div className="flex gap-2 pt-1">
                 <button
                   type="button"

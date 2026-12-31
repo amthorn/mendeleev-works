@@ -83,6 +83,66 @@ export type LandmarkId =
   | 'assay_mint'
   | 'tokamak_dome';
 
+export type MegaProjectId = 'orbital_elevator' | 'grand_museum' | 'fusion_ring';
+
+export type Period8Symbol = 'Uue' | 'Ubn' | 'Ubu' | 'Ubb' | 'Ubt' | 'Ubq' | 'Ubp' | 'Ubh';
+
+export type TrophyId =
+  | 'periodic_laureate'
+  | 'million_dollar_utility'
+  | 'grid_titan_10gw'
+  | 'thermal_equilibrium'
+  | 'all_green_fleet'
+  | 'full_foundry_rigging'
+  | 'master_metallurgist'
+  | 'grand_capital'
+  | 'worlds_fair_patron'
+  | 'island_of_stability';
+
+export interface MegaProjectStageDef {
+  stage: number; // 1..4
+  name: string;
+  cost: ResourceCost;
+  reputationReward: number;
+  perkSummary: string;
+}
+
+export interface MegaProjectDef {
+  id: MegaProjectId;
+  name: string;
+  tagline: string;
+  accentColor: string;
+  perkTrackLabel: string;
+  stages: MegaProjectStageDef[];
+}
+
+export interface Period8ElementDef {
+  z: number; // 119..126
+  symbol: Period8Symbol;
+  name: string;
+  groupLabel: string;
+  col: number; // 1..8
+  accentColor: string;
+  bgColor: string;
+  borderColor: string;
+  tagline: string;
+  physicsNote: string;
+  heatPulse: number; // Heat injected into Cyclotron core on synthesis
+  cost: ResourceCost;
+  period8Precursors?: Partial<Record<Period8Symbol, number>>;
+  reputationReward: number;
+  baseValue: number;
+}
+
+export interface TrophyDef {
+  id: TrophyId;
+  name: string;
+  category: 'collection' | 'economy' | 'engineering' | 'civic';
+  description: string;
+  accentColor: string;
+  reputationReward: number;
+}
+
 export interface RigModuleEffect {
   speedBonus?: number; // e.g. 0.25 => +25% mining speed
   powerSavings?: number; // e.g. 0.20 => -20% MW draw
@@ -234,6 +294,8 @@ export interface GameStats {
   totalHarvests: number;
   contractsCompleted: number;
   compoundsCrafted?: number;
+  compoundsCraftedById?: Partial<Record<CompoundId, number>>;
+  peakAutoSellCashPerMin?: number;
   playTimeSec: number;
   reputation: number;
   lastOfflineSummary: {
@@ -258,6 +320,10 @@ export interface GameState {
   inventory: Record<string, number>;
   compounds: Partial<Record<CompoundId, number>>;
   landmarks: LandmarkId[];
+  megaProjects?: Partial<Record<MegaProjectId, number>>;
+  period8Inventory?: Partial<Record<Period8Symbol, number>>;
+  period8Discovered?: Period8Symbol[];
+  trophies?: TrophyId[];
   discovered: string[];
   completionCelebrated?: boolean;
   rigs: OwnedRig[];

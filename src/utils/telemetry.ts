@@ -1,10 +1,12 @@
 import { ELEMENT_BY_SYMBOL, TOTAL_ELEMENTS } from '../data/elements';
+import { MEGA_PROJECT_BY_ID, PERIOD8_BY_SYMBOL, TROPHY_BY_ID } from '../data/endgameConfig';
 import { COMPOUND_BY_ID, LANDMARK_BY_ID } from '../data/foundryConfig';
 import { SITE_BY_ID, UPGRADE_BY_ID } from '../data/gameConfig';
 import {
   getAcceleratorCoolingPerSec,
   getAcceleratorHeatGenPerSec,
   getMaxPowerMW,
+  getPeriod8DiscoveredCount,
   getRigActiveModules,
   getRigAutoSellProfitPerMin,
   getRigAutoSellThreshold,
@@ -12,11 +14,21 @@ import {
   getRigLevelPowerFactor,
   getRigModuleSlotCount,
   getRigModulesBonusPowerMW,
+  getTotalMegaProjectStages,
   getUsedPowerMW,
   isAcceleratorSite,
   isAcceleratorThermalSweetSpot,
 } from '../engine/gameEngine';
-import type { CompoundId, GameState, LandmarkId, SiteId, UpgradeId } from '../types/game';
+import type {
+  CompoundId,
+  GameState,
+  LandmarkId,
+  MegaProjectId,
+  Period8Symbol,
+  SiteId,
+  TrophyId,
+  UpgradeId,
+} from '../types/game';
 import { formatCash, formatCount, formatDuration } from './format';
 
 export type LogSeverity = 'DEBUG' | 'INFO' | 'WARNING' | 'ERROR';
@@ -35,6 +47,7 @@ export interface PlayerHistoryEntry {
 
 export interface GameSnapshot {
   discovered: number;
+  period8Discovered: number;
   cash: number;
   totalCashEarned: number;
   autoSellCashPerMin: number;
@@ -53,6 +66,8 @@ export interface GameSnapshot {
   overheated: boolean;
   inSweetSpot: boolean;
   landmarks: number;
+  megaProjectStages: number;
+  trophies: number;
   reputation: number;
   contractsCompleted: number;
   compoundsCrafted: number;
@@ -379,6 +394,38 @@ function formatPlayerHistoryEntry(
         detail: 'Full Municipal Periodic Table Charter achieved',
       };
     }
+    case 'build_mega_project': {
+      const mpId = typeof d.projectId === 'string' ? (d.projectId as MegaProjectId) : null;
+      const def = mpId ? MEGA_PROJECT_BY_ID[mpId] : null;
+      const newStage = typeof d.newStage === 'number' ? d.newStage : 1;
+      const repEarned = typeof d.repEarned === 'number' ? d.repEarned : 0;
+      return {
+        category: 'town',
+        title: `Built ${def ? def.name : 'Mega-Project'} (Stage ${newStage}/4)`,
+        detail: repEarned > 0 ? `+${repEarned} Rep` : undefined,
+      };
+    }
+    case 'synthesize_period8': {
+      const sym = typeof d.symbol === 'string' ? (d.symbol as Period8Symbol) : null;
+      const def = sym ? PERIOD8_BY_SYMBOL[sym] : null;
+      const isNew = Boolean(d.isNew);
+      return {
+        category: 'discovery',
+        title: def
+          ? `${isNew ? 'Discovered' : 'Synthesized'} #${def.z} ${def.symbol} — ${def.name}`
+          : 'Synthesized Period 8 Atom',
+        detail: def ? `${def.groupLabel} • Period 8 Island of Stability` : undefined,
+      };
+    }
+    case 'trophy_unlocked': {
+      const tid = typeof d.trophyId === 'string' ? (d.trophyId as TrophyId) : null;
+      const def = tid ? TROPHY_BY_ID[tid] : null;
+      return {
+        category: 'town',
+        title: `Accreditation Earned: ${def ? def.name : 'Municipal Trophy'}`,
+        detail: def ? `+${def.reputationReward} Rep` : undefined,
+      };
+    }
     case 'offline_catchup': {
       const elapsedSec = typeof d.elapsedSec === 'number' ? d.elapsedSec : 0;
       const totalItems = typeof d.totalItems === 'number' ? d.totalItems : 0;
@@ -450,6 +497,7 @@ export function buildGameSnapshot(state: GameState): GameSnapshot {
 
   return {
     discovered: state.discovered.length,
+    period8Discovered: getPeriod8DiscoveredCount(state),
     cash: Math.round(state.cash),
     totalCashEarned: Math.round(state.stats.totalCashEarned),
     autoSellCashPerMin: Math.round(autoSellCashPerMin),
@@ -468,6 +516,8 @@ export function buildGameSnapshot(state: GameState): GameSnapshot {
     overheated: Boolean(state.acceleratorOverheated),
     inSweetSpot: isAcceleratorThermalSweetSpot(state),
     landmarks: state.landmarks?.length ?? 0,
+    megaProjectStages: getTotalMegaProjectStages(state),
+    trophies: state.trophies?.length ?? 0,
     reputation: state.stats.reputation,
     contractsCompleted: state.stats.contractsCompleted,
     compoundsCrafted: state.stats.compoundsCrafted ?? 0,
