@@ -64,7 +64,7 @@ function sanitizeValue(val, depth = 0) {
     const out = {};
     let count = 0;
     for (const [k, v] of Object.entries(val)) {
-      if (count >= 25) break;
+      if (count >= 40) break;
       const cleanKey = clampString(k, 64);
       if (!cleanKey) continue;
       // Never log raw save blobs or credential-like keys
@@ -117,6 +117,7 @@ function handleTelemetryPost(req, res) {
 
       const clientId = clampString(payload.clientId, 64) || 'unknown';
       const sessionId = clampString(payload.sessionId, 64) || 'unknown';
+      const batchRunId = clampString(payload.runId, 64);
       const buildHash = clampString(payload.buildHash, 32) || 'dev';
       const viewport = clampString(payload.viewport, 32);
       const standalone = typeof payload.standalone === 'boolean' ? payload.standalone : undefined;
@@ -128,6 +129,7 @@ function handleTelemetryPost(req, res) {
         const severity = ALLOWED_SEVERITIES.has(rawEv.severity) ? rawEv.severity : 'INFO';
         const logType = clampString(rawEv.logType, 32) || 'user_action';
         const eventName = clampString(rawEv.event, 80) || 'unknown';
+        const runId = clampString(rawEv.runId, 64) || batchRunId;
         const message =
           clampString(rawEv.message, 256) || `[${logType}] ${eventName}`;
         const clientTimestamp = clampString(rawEv.ts, 40);
@@ -141,6 +143,7 @@ function handleTelemetryPost(req, res) {
           event: eventName,
           clientId,
           sessionId,
+          ...(runId ? { runId } : {}),
           buildHash,
           viewport,
           standalone,

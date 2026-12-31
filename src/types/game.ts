@@ -253,6 +253,7 @@ export interface ElementHistoryPoint {
 
 export interface GameState {
   version: number;
+  runId?: string;
   cash: number;
   inventory: Record<string, number>;
   compounds: Partial<Record<CompoundId, number>>;

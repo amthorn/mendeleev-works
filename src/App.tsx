@@ -43,6 +43,7 @@ import {
   getUsedPowerMW,
   hasLandmark,
   isAcceleratorSite,
+  isAcceleratorThermalSweetSpot,
   levelUpRig,
   loadGameState,
   markCompletionCelebrated,
@@ -133,9 +134,17 @@ export function App() {
   }
   const scrollPositionsRef = useRef<Partial<Record<TabId, number>>>({});
   const pendingScrollModeRef = useRef<TabScrollMode | null>(null);
+  const tabEnteredAtRef = useRef<number>(Date.now());
+  const sweetSpotSecRef = useRef<number>(0);
   const prevOverheatedRef = useRef<boolean>(initialLoadRef.current.state.acceleratorOverheated);
+  const overheatStartedAtRef = useRef<number | null>(
+    initialLoadRef.current.state.acceleratorOverheated ? Date.now() : null
+  );
   const prevPowerOverloadRef = useRef<boolean>(
     getUsedPowerMW(initialLoadRef.current.state) > getMaxPowerMW(initialLoadRef.current.state)
+  );
+  const overloadStartedAtRef = useRef<number | null>(
+    prevPowerOverloadRef.current ? Date.now() : null
   );
 
   const switchTab = useCallback((nextTab: TabId, scrollMode: TabScrollMode = 'restore') => {
@@ -147,6 +156,14 @@ export function App() {
       }
       return;
     }
+    const now = Date.now();
+    const dwellMs = Math.max(0, now - tabEnteredAtRef.current);
+    tabEnteredAtRef.current = now;
+    telemetry.logUserAction(
+      'tab_switch',
+      { from: prevTab, to: nextTab, dwellMs },
+      stateRef.current
+    );
     scrollPositionsRef.current[prevTab] = window.scrollY;
     pendingScrollModeRef.current = scrollMode;
     setVisitedTabs((prev) => (prev[nextTab] ? prev : { ...prev, [nextTab]: true }));
@@ -201,9 +218,15 @@ export function App() {
 
     const heartbeat = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
+        const sweetSpotSec = Math.round(sweetSpotSecRef.current);
+        sweetSpotSecRef.current = 0;
         telemetry.logDebug(
           'session_heartbeat',
-          { activeTab: activeTabRef.current },
+          {
+            activeTab: activeTabRef.current,
+            inSweetSpot: isAcceleratorThermalSweetSpot(stateRef.current),
+            sweetSpotSec,
+          },
           stateRef.current
         );
       }
@@ -215,28 +238,56 @@ export function App() {
     };
   }, []);
 
-  // Log power overload and accelerator overheat state transitions as debug warnings
+  // Log power overload and accelerator overheat state transitions with outage durations
   useEffect(() => {
     const overheated = Boolean(state.acceleratorOverheated);
     if (overheated !== prevOverheatedRef.current) {
       prevOverheatedRef.current = overheated;
-      telemetry.logDebug(
-        overheated ? 'accelerator_overheat_start' : 'accelerator_overheat_recovered',
-        { acceleratorHeat: Math.round(state.acceleratorHeat) },
-        state,
-        overheated ? 'WARNING' : 'DEBUG'
-      );
+      if (overheated) {
+        overheatStartedAtRef.current = Date.now();
+        telemetry.logDebug(
+          'accelerator_overheat_start',
+          { acceleratorHeat: Math.round(state.acceleratorHeat) },
+          state,
+          'WARNING'
+        );
+      } else {
+        const durationSec = overheatStartedAtRef.current
+          ? Math.max(0, Math.round((Date.now() - overheatStartedAtRef.current) / 1000))
+          : 0;
+        overheatStartedAtRef.current = null;
+        telemetry.logDebug(
+          'accelerator_overheat_recovered',
+          { acceleratorHeat: Math.round(state.acceleratorHeat), durationSec },
+          state,
+          'DEBUG'
+        );
+      }
     }
 
     const overloaded = getUsedPowerMW(state) > getMaxPowerMW(state);
     if (overloaded !== prevPowerOverloadRef.current) {
       prevPowerOverloadRef.current = overloaded;
-      telemetry.logDebug(
-        overloaded ? 'power_overload_entered' : 'power_overload_cleared',
-        { usedMW: getUsedPowerMW(state), maxMW: getMaxPowerMW(state) },
-        state,
-        overloaded ? 'WARNING' : 'DEBUG'
-      );
+      if (overloaded) {
+        overloadStartedAtRef.current = Date.now();
+        telemetry.logDebug(
+          'power_overload_entered',
+          { usedMW: getUsedPowerMW(state), maxMW: getMaxPowerMW(state) },
+          state,
+          'WARNING'
+        );
+      } else {
+        const durationSec = overloadStartedAtRef.current
+          ? Math.max(0, Math.round((Date.now() - overloadStartedAtRef.current) / 1000))
+          : 0;
+        overloadStartedAtRef.current = null;
+        telemetry.logDebug(
+          'power_overload_cleared',
+          { usedMW: getUsedPowerMW(state), maxMW: getMaxPowerMW(state), durationSec },
+          state,
+          'DEBUG'
+        );
+      }
     }
   }, [state]);
 
@@ -327,6 +378,9 @@ export function App() {
       }
 
       const res = stepGame(stateRef.current, elapsedSec, now);
+      if (isAcceleratorThermalSweetSpot(res.nextState)) {
+        sweetSpotSecRef.current += elapsedSec;
+      }
       stateRef.current = res.nextState;
       setState(res.nextState);
       saveGameState(res.nextState);
@@ -523,12 +577,14 @@ export function App() {
 
   const handleLevelUpRig = useCallback(
     (rigId: string) => {
+      const prevCash = stateRef.current.cash;
       const next = levelUpRig(stateRef.current, rigId);
       if (!next) {
         retroAudio.playError();
         telemetry.logDebug('action_rejected', { action: 'level_up_rig', rigId }, stateRef.current);
         return;
       }
+      const cashSpent = Math.max(0, Math.round(prevCash - next.cash));
       stateRef.current = next;
       setState(next);
       saveGameState(next);
@@ -547,6 +603,7 @@ export function App() {
             newLevel: rig.level,
             targetSymbol: rig.targetSymbol,
             moduleSlots: slots,
+            cashSpent,
           },
           next
         );
@@ -579,19 +636,26 @@ export function App() {
 
   const handleBuyRig = useCallback(
     (siteId: SiteId, initialTarget: string) => {
+      const prevCash = stateRef.current.cash;
       const res = buyNewRig(stateRef.current, siteId, initialTarget);
       if (!res) {
         retroAudio.playError();
         telemetry.logDebug('action_rejected', { action: 'buy_rig', siteId, initialTarget }, stateRef.current);
         return;
       }
+      const cashSpent = Math.max(0, Math.round(prevCash - res.nextState.cash));
       stateRef.current = res.nextState;
       setState(res.nextState);
       saveGameState(res.nextState);
       retroAudio.playUpgrade();
       telemetry.logUserAction(
         'buy_rig',
-        { siteId, targetSymbol: res.newRig.targetSymbol, rigNumber: res.newRig.rigNumber },
+        {
+          siteId,
+          targetSymbol: res.newRig.targetSymbol,
+          rigNumber: res.newRig.rigNumber,
+          cashSpent,
+        },
         res.nextState
       );
       const site = SITE_BY_ID[siteId];
@@ -616,18 +680,20 @@ export function App() {
 
   const handleBuyUpgrade = useCallback(
     (upgradeId: UpgradeId) => {
+      const prevCash = stateRef.current.cash;
       const next = purchaseUpgrade(stateRef.current, upgradeId);
       if (!next) {
         retroAudio.playError();
         telemetry.logDebug('action_rejected', { action: 'buy_upgrade', upgradeId }, stateRef.current);
         return;
       }
+      const cashSpent = Math.max(0, Math.round(prevCash - next.cash));
       stateRef.current = next;
       setState(next);
       saveGameState(next);
       retroAudio.playUpgrade();
       const newLevel = next.upgrades[upgradeId];
-      telemetry.logUserAction('buy_upgrade', { upgradeId, newLevel }, next);
+      telemetry.logUserAction('buy_upgrade', { upgradeId, newLevel, cashSpent }, next);
       const def = UPGRADE_BY_ID[upgradeId];
       pushToast({
         kind: 'upgrade',
@@ -674,12 +740,24 @@ export function App() {
       setState(res.nextState);
       saveGameState(res.nextState);
       retroAudio.playContract();
+      const isCompoundOrder = Boolean(
+        contract?.compoundRequirements && contract.compoundRequirements.length > 0
+      );
       telemetry.logUserAction(
         'complete_contract',
         {
           title: contract?.title,
           cashEarned: res.cashEarned,
           repEarned: res.repEarned,
+          isCompoundOrder,
+          ...(isCompoundOrder
+            ? {
+                compounds: contract?.compoundRequirements?.map(
+                  (c) => `${c.compoundId}:${c.amount}`
+                ),
+              }
+            : {}),
+          elements: contract?.requirements.map((r) => `${r.symbol}:${r.amount}`),
         },
         res.nextState
       );
@@ -822,17 +900,23 @@ export function App() {
 
   const handleCraftCompound = useCallback(
     (compoundId: CompoundId, qty: number) => {
+      const prevCash = stateRef.current.cash;
       const res = craftCompound(stateRef.current, compoundId, qty);
       if (!res) {
         retroAudio.playError();
         telemetry.logDebug('action_rejected', { action: 'craft_compound', compoundId, qty }, stateRef.current);
         return;
       }
+      const cashSpent = Math.max(0, Math.round(prevCash - res.nextState.cash));
       stateRef.current = res.nextState;
       setState(res.nextState);
       saveGameState(res.nextState);
       retroAudio.playCraft();
-      telemetry.logUserAction('craft_compound', { compoundId, qty: res.crafted }, res.nextState);
+      telemetry.logUserAction(
+        'craft_compound',
+        { compoundId, qty: res.crafted, cashSpent },
+        res.nextState
+      );
       const def = COMPOUND_BY_ID[compoundId];
       pushToast({
         kind: 'upgrade',
@@ -870,13 +954,18 @@ export function App() {
   );
 
   const handleEquipRigModule = useCallback(
-    (rigId: string, slotIndex: number, moduleId: CompoundId | null) => {
+    (
+      rigId: string,
+      slotIndex: number,
+      moduleId: CompoundId | null,
+      source: 'rig_drawer' | 'foundry_quick_equip' | 'foundry_picker' = 'rig_drawer'
+    ) => {
       const next = equipRigModule(stateRef.current, rigId, slotIndex, moduleId);
       if (!next) {
         retroAudio.playError();
         telemetry.logDebug(
           'action_rejected',
-          { action: 'equip_rig_module', rigId, slotIndex, moduleId },
+          { action: 'equip_rig_module', rigId, slotIndex, moduleId, source },
           stateRef.current
         );
         return;
@@ -889,7 +978,7 @@ export function App() {
       if (rig) {
         telemetry.logUserAction(
           moduleId ? 'equip_rig_module' : 'unequip_rig_module',
-          { siteId: rig.siteId, rigNumber: rig.rigNumber, slotIndex, moduleId },
+          { siteId: rig.siteId, rigNumber: rig.rigNumber, slotIndex, moduleId, source },
           next
         );
         const site = SITE_BY_ID[rig.siteId];
@@ -914,19 +1003,26 @@ export function App() {
 
   const handleBuildLandmark = useCallback(
     (landmarkId: LandmarkId) => {
+      const prevCash = stateRef.current.cash;
       const res = buildLandmark(stateRef.current, landmarkId);
       if (!res) {
         retroAudio.playError();
         telemetry.logDebug('action_rejected', { action: 'build_landmark', landmarkId }, stateRef.current);
         return;
       }
+      const cashSpent = Math.max(0, Math.round(prevCash - res.nextState.cash));
       stateRef.current = res.nextState;
       setState(res.nextState);
       saveGameState(res.nextState);
       retroAudio.playLandmark();
       telemetry.logUserAction(
         'build_landmark',
-        { landmarkId, repEarned: res.repEarned, totalBuilt: res.nextState.landmarks.length },
+        {
+          landmarkId,
+          repEarned: res.repEarned,
+          totalBuilt: res.nextState.landmarks.length,
+          cashSpent,
+        },
         res.nextState
       );
       const def = LANDMARK_BY_ID[landmarkId];
@@ -1114,9 +1210,6 @@ export function App() {
 
             <button
               onClick={() => {
-                if (activeTab !== 'table') {
-                  telemetry.logUserAction('tab_switch', { from: activeTab, to: 'table' }, stateRef.current);
-                }
                 switchTab('table', 'restore');
                 retroAudio.playTap();
               }}
@@ -1228,7 +1321,6 @@ export function App() {
             onClearShopFocus={handleClearShopFocus}
             onClearRigFocus={handleClearRigFocus}
             onGoToShop={(initialSection) => {
-              telemetry.logUserAction('tab_switch', { from: activeTab, to: 'shop' }, stateRef.current);
               switchTab('shop', initialSection === 'utilities' ? 'top' : 'restore');
               retroAudio.playTap();
             }}
@@ -1259,7 +1351,6 @@ export function App() {
               onBuildLandmark={handleBuildLandmark}
               onInspectRequirement={handleInspectRequirement}
               onGoToRigs={() => {
-                telemetry.logUserAction('tab_switch', { from: 'town', to: 'rigs' }, stateRef.current);
                 switchTab('rigs', 'restore');
                 retroAudio.playTap();
               }}
@@ -1318,9 +1409,6 @@ export function App() {
               <button
                 key={tab.id}
                 onClick={() => {
-                  if (tab.id !== activeTab) {
-                    telemetry.logUserAction('tab_switch', { from: activeTab, to: tab.id }, stateRef.current);
-                  }
                   if (tab.id === 'shop') setShopFocus(null);
                   if (tab.id === 'rigs') setRigFocus(null);
                   switchTab(tab.id, 'restore');

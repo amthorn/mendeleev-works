@@ -46,7 +46,12 @@ interface TownTabProps {
   } | null;
   onCraftCompound: (compoundId: CompoundId, qty: number) => void;
   onSellCompound: (compoundId: CompoundId, qty: number) => void;
-  onEquipRigModule: (rigId: string, slotIndex: number, moduleId: CompoundId | null) => void;
+  onEquipRigModule: (
+    rigId: string,
+    slotIndex: number,
+    moduleId: CompoundId | null,
+    source?: 'rig_drawer' | 'foundry_quick_equip' | 'foundry_picker'
+  ) => void;
   onBuildLandmark: (landmarkId: LandmarkId) => void;
   onInspectRequirement: (symbol: string) => void;
   onGoToRigs: () => void;
@@ -620,7 +625,8 @@ export function TownTab({
                               onEquipRigModule(
                                 bestTarget.rig.id,
                                 bestTarget.firstEmptySlot,
-                                comp.id
+                                comp.id,
+                                'foundry_quick_equip'
                               )
                             }
                             title={`Installs into ${SITE_BY_ID[bestTarget.rig.siteId].shortName} #${bestTarget.rig.rigNumber} (${bestTarget.rig.targetSymbol})`}
@@ -693,7 +699,8 @@ export function TownTab({
                                       onEquipRigModule(
                                         item.rig.id,
                                         item.firstEmptySlot,
-                                        comp.id
+                                        comp.id,
+                                        'foundry_picker'
                                       )
                                     }
                                     className="retro-btn retro-btn-green px-2 py-1 text-[7px] shrink-0"
