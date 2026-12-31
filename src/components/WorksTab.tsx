@@ -113,6 +113,7 @@ export function WorksTab({
   });
   const pendingShopSubScrollRef = useRef<number | null>(null);
   const [shopFilter, setShopFilter] = useState<'all' | 'affordable' | SectorId>('all');
+  const [showFullyMinedShopRigs, setShowFullyMinedShopRigs] = useState<boolean>(false);
   const [showLockedShopRigs, setShowLockedShopRigs] = useState<boolean>(false);
   const [fleetSectorFilter, setFleetSectorFilter] = useState<'all' | SectorId>('all');
   const [openConfigRigs, setOpenConfigRigs] = useState<Record<string, boolean>>({});
@@ -251,6 +252,12 @@ export function WorksTab({
   };
 
   const obtainableSet = new Set(getObtainableElements(state));
+  const activeMinedSymbols = new Set(state.rigs.map((r) => r.targetSymbol));
+
+  const isSiteFullyMined = (siteId: SiteId): boolean => {
+    const compatible = ELEMENTS_BY_SITE[siteId] ?? [];
+    return compatible.length > 0 && compatible.every((el) => activeMinedSymbols.has(el.symbol));
+  };
 
   const getMissingSourceElements = (siteId: SiteId): string[] => {
     const ownedCount = getRigsBySite(state, siteId).length;
@@ -271,6 +278,16 @@ export function WorksTab({
       ...prev,
       [shopFocus.siteId]: shopFocus.symbol,
     }));
+
+    // Auto-expand the top Fully Mined section if the focused rig type is collapsed there
+    const focusCompatible = ELEMENTS_BY_SITE[shopFocus.siteId] ?? [];
+    const minedNow = new Set(state.rigs.map((r) => r.targetSymbol));
+    if (
+      focusCompatible.length > 0 &&
+      focusCompatible.every((el) => minedNow.has(el.symbol))
+    ) {
+      setShowFullyMinedShopRigs(true);
+    }
 
     // If the target rig is in the collapsed Future Rigs section, auto-expand so it can scroll into view
     const ownedForFocus = getRigsBySite(state, shopFocus.siteId).length;
@@ -475,9 +492,14 @@ export function WorksTab({
     return site.sector === shopFilter;
   });
 
+  const fullyMinedShopSites: SiteDef[] = [];
   const readyShopSites: SiteDef[] = [];
   const lockedShopSites: { site: SiteDef; missingSymbols: string[] }[] = [];
   for (const site of visibleShopSites) {
+    if (isSiteFullyMined(site.id)) {
+      fullyMinedShopSites.push(site);
+      continue;
+    }
     const missingSymbols = getMissingSourceElements(site.id);
     if (missingSymbols.length === 0) {
       readyShopSites.push(site);
@@ -735,7 +757,10 @@ export function WorksTab({
                     state.discovered.includes(e.symbol)
                   ).length;
                   const selectedSym =
-                    shopSelectedTarget[site.id] ?? compatible[0]?.symbol ?? site.defaultTarget;
+                    shopSelectedTarget[site.id] ??
+                    compatible.find((e) => !activeMinedSymbols.has(e.symbol))?.symbol ??
+                    compatible[0]?.symbol ??
+                    site.defaultTarget;
                   const selectedEl = ELEMENT_BY_SYMBOL[selectedSym] ?? compatible[0];
                   const isHighlighted = shopFocus?.siteId === site.id;
 
@@ -892,11 +917,54 @@ export function WorksTab({
 
                 return (
                   <>
+                    {fullyMinedShopSites.length > 0 && (
+                      <div className="space-y-3">
+                        <div
+                          onClick={() => setShowFullyMinedShopRigs((prev) => !prev)}
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setShowFullyMinedShopRigs((prev) => !prev);
+                            }
+                          }}
+                          className="retro-box bg-[#dff4e3] p-3 flex flex-wrap items-center justify-between gap-2 cursor-pointer"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-pixel text-[9px] sm:text-[10px] text-[#0f471e] leading-relaxed">
+                              ✓ ALL ELEMENTS MINING ({fullyMinedShopSites.length})
+                            </div>
+                            <div className="text-sm text-[#235c32] leading-snug">
+                              Every compatible element is already being mined — expand to buy extra rigs
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setShowFullyMinedShopRigs((prev) => !prev);
+                            }}
+                            className="retro-btn retro-btn-cream px-2.5 py-1.5 text-[8px] shrink-0"
+                          >
+                            {showFullyMinedShopRigs ? 'HIDE ▲' : 'SHOW ▾'}
+                          </button>
+                        </div>
+
+                        {showFullyMinedShopRigs &&
+                          fullyMinedShopSites.map((site) => renderShopRigCard(site))}
+                      </div>
+                    )}
+
                     {readyShopSites.length > 0 ? (
                       readyShopSites.map((site) => renderShopRigCard(site))
                     ) : (
                       <div className="retro-box p-3 text-center text-base text-[#506070]">
-                        No rigs in this filter have all required source rigs owned yet — expand Future Rigs below to preview them.
+                        {fullyMinedShopSites.length > 0 && lockedShopSites.length === 0
+                          ? 'Every rig type here already has all compatible elements mining — expand the section above to buy extra rigs.'
+                          : fullyMinedShopSites.length > 0
+                          ? 'All unlocked rig types here are already mining every element — expand above for extra rigs, or expand Future Rigs below.'
+                          : 'No rigs in this filter have all required source rigs owned yet — expand Future Rigs below to preview them.'}
                       </div>
                     )}
 
