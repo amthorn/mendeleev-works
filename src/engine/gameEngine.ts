@@ -20,6 +20,7 @@ import {
   POWER_PER_GENERATOR_MW,
   POWER_PER_GEOTHERMAL_MW,
   SITE_BY_ID,
+  UPGRADES,
   UPGRADE_BY_ID,
   getBuyRigCost,
   getRigLevelUpCost,
@@ -895,6 +896,7 @@ export function createInitialState(now = Date.now()): GameState {
       compoundsCrafted: 0,
       compoundsCraftedById: {},
       peakAutoSellCashPerMin: 0,
+      peakAutoSellingRigs: 0,
       playTimeSec: 0,
       reputation: 0,
       lastOfflineSummary: null,
@@ -1720,6 +1722,16 @@ export function getTotalAutoSellCashPerMin(state: GameState): number {
   return Math.round(total);
 }
 
+export function getActiveAutoSellingRigCount(state: GameState): number {
+  let count = 0;
+  for (const rig of state.rigs) {
+    if (getRigAutoSellProfitPerMin(state, rig) > 0) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
 export interface TrophyProgressInfo {
   id: TrophyId;
   unlocked: boolean;
@@ -1773,6 +1785,36 @@ export function getTrophyProgress(state: GameState, id: TrophyId): TrophyProgres
         statusText: `$${Math.round(cur / 1000).toLocaleString()}k / $1,000k/m`,
       };
     }
+    case 'centimillionaire_utility': {
+      const cur = Math.floor(state.stats.totalCashEarned ?? 0);
+      const target = 100_000_000;
+      const metNow = cur >= target;
+      const curM = (cur / 1_000_000).toFixed(cur >= 10_000_000 ? 1 : 2);
+      return {
+        id,
+        unlocked,
+        metNow,
+        current: cur,
+        target,
+        pct: unlocked ? 100 : Math.min(100, Math.round((cur / target) * 100)),
+        statusText: `$${curM}M / $100M Earned`,
+      };
+    }
+    case 'self_driving_utility': {
+      const live = getActiveAutoSellingRigCount(state);
+      const cur = Math.max(live, state.stats.peakAutoSellingRigs ?? 0);
+      const target = 100;
+      const metNow = cur >= target;
+      return {
+        id,
+        unlocked,
+        metNow,
+        current: cur,
+        target,
+        pct: unlocked ? 100 : Math.min(100, Math.round((cur / target) * 100)),
+        statusText: `${cur}/${target} Auto-Selling Rigs`,
+      };
+    }
     case 'grid_titan_10gw': {
       const cur = getMaxPowerMW(state);
       const target = 10_000;
@@ -1785,6 +1827,25 @@ export function getTrophyProgress(state: GameState, id: TrophyId): TrophyProgres
         target,
         pct: unlocked ? 100 : Math.min(100, Math.round((cur / target) * 100)),
         statusText: `${cur.toLocaleString()} / 10,000 MW`,
+      };
+    }
+    case 'total_infrastructure': {
+      let maxedCount = 0;
+      for (const u of UPGRADES) {
+        if ((state.upgrades[u.id] ?? 0) >= u.maxLevel) {
+          maxedCount += 1;
+        }
+      }
+      const target = UPGRADES.length;
+      const metNow = maxedCount >= target;
+      return {
+        id,
+        unlocked,
+        metNow,
+        current: maxedCount,
+        target,
+        pct: unlocked ? 100 : Math.min(100, Math.round((maxedCount / target) * 100)),
+        statusText: `${maxedCount}/${target} Utilities Maxed`,
       };
     }
     case 'thermal_equilibrium': {
@@ -1930,19 +1991,28 @@ export function evaluateTrophies(
   const prevPeak = state.stats.peakAutoSellCashPerMin ?? 0;
   const nextPeak = Math.max(prevPeak, liveAutoSell);
 
+  const liveAutoSellingRigs = getActiveAutoSellingRigCount(state);
+  const prevPeakRigs = state.stats.peakAutoSellingRigs ?? 0;
+  const nextPeakRigs = Math.max(prevPeakRigs, liveAutoSellingRigs);
+
+  const peaksChanged = nextPeak > prevPeak || nextPeakRigs > prevPeakRigs;
+
   const existing = Array.isArray(state.trophies) ? state.trophies : [];
   const existingSet = new Set<TrophyId>(existing);
   const newlyUnlocked: TrophyId[] = [];
   let bonusRep = 0;
 
-  // Evaluate with updated peakAutoSellCashPerMin
-  const probeState =
-    nextPeak > prevPeak
-      ? {
-          ...state,
-          stats: { ...state.stats, peakAutoSellCashPerMin: nextPeak },
-        }
-      : state;
+  // Evaluate with updated peaks
+  const probeState = peaksChanged
+    ? {
+        ...state,
+        stats: {
+          ...state.stats,
+          peakAutoSellCashPerMin: nextPeak,
+          peakAutoSellingRigs: nextPeakRigs,
+        },
+      }
+    : state;
 
   for (const t of TROPHIES) {
     if (existingSet.has(t.id)) continue;
@@ -1954,7 +2024,7 @@ export function evaluateTrophies(
     }
   }
 
-  if (newlyUnlocked.length === 0 && nextPeak === prevPeak) {
+  if (newlyUnlocked.length === 0 && !peaksChanged) {
     return { nextState: state, newlyUnlocked: [] };
   }
 
@@ -1965,6 +2035,7 @@ export function evaluateTrophies(
       stats: {
         ...probeState.stats,
         peakAutoSellCashPerMin: nextPeak,
+        peakAutoSellingRigs: nextPeakRigs,
         reputation: probeState.stats.reputation + bonusRep,
       },
     },

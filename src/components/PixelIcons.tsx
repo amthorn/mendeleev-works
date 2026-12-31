@@ -391,7 +391,7 @@ export function Period8PixelIcon({
   );
 }
 
-const TROPHIES_SHEET_URL = '/sprites/trophies-sheet.png?v=px1';
+const TROPHIES_SHEET_URL = '/sprites/trophies-sheet.png?v=px2';
 const TROPHY_SPRITE_INDEX: Record<TrophyId, number> = {
   periodic_laureate: 0,
   million_dollar_utility: 1,
@@ -403,6 +403,9 @@ const TROPHY_SPRITE_INDEX: Record<TrophyId, number> = {
   grand_capital: 7,
   worlds_fair_patron: 8,
   island_of_stability: 9,
+  centimillionaire_utility: 10,
+  self_driving_utility: 11,
+  total_infrastructure: 12,
 };
 
 export function TrophyPixelIcon({
@@ -434,11 +437,11 @@ export function TrophyPixelIcon({
           top: 0,
           left: 0,
           width: '500%',
-          height: '200%',
+          height: '300%',
           maxWidth: 'none',
           display: 'block',
           imageRendering: 'pixelated',
-          transform: `translate(${-(col * 100) / 5}%, ${-(row * 100) / 2}%)`,
+          transform: `translate(${-(col * 100) / 5}%, ${-(row * 100) / 3}%)`,
         }}
       />
     </div>
