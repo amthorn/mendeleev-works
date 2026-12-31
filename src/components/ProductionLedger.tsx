@@ -45,6 +45,7 @@ const AUTO_SELL_PRESETS = [0, 10, 25, 50, 100, 200, 300];
 
 export type RigSortKey = 'progression' | 'atomic' | 'alpha' | 'speed' | 'profit' | 'stock' | 'mw';
 export type RigSortDir = 'asc' | 'desc';
+export type FleetUpgradeFilter = 'all' | 'upgradeable' | 'maxed';
 
 const SORT_OPTIONS: { key: RigSortKey; label: string; title: string }[] = [
   { key: 'progression', label: 'PROGRESS', title: 'Chronological rig progression order (early game ↔ endgame)' },
@@ -68,6 +69,13 @@ interface ProductionLedgerProps {
   visibleRigCount: number;
   fleetSectorFilter: 'all' | SectorId;
   onSelectSectorFilter: (filter: 'all' | SectorId) => void;
+  fleetUpgradeFilter: FleetUpgradeFilter;
+  onSelectUpgradeFilter: (filter: FleetUpgradeFilter) => void;
+  upgradeFilterCounts: {
+    all: number;
+    upgradeable: number;
+    maxed: number;
+  };
   sortKey: RigSortKey;
   sortDir: RigSortDir;
   onSelectSortKey: (key: RigSortKey) => void;
@@ -218,6 +226,9 @@ export function ProductionLedger({
   visibleRigCount,
   fleetSectorFilter,
   onSelectSectorFilter,
+  fleetUpgradeFilter,
+  onSelectUpgradeFilter,
+  upgradeFilterCounts,
   sortKey,
   sortDir,
   onSelectSortKey,
@@ -249,8 +260,8 @@ export function ProductionLedger({
 
   return (
     <>
-      {/* Production Ledger Header, Sort Controls & Sector Filters */}
-      {elementGroups.length > 0 && (
+      {/* Production Ledger Header, Sort Controls & Filters */}
+      {state.rigs.length > 0 && (
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div>
@@ -321,6 +332,53 @@ export function ProductionLedger({
             </div>
           )}
 
+          {/* Fully-Upgraded (Green Check) Filter Bar */}
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="font-pixel text-[7px] text-[#b9cde0] mr-0.5 drop-shadow-[1px_1px_0_#0d151e]">
+              UPGRADES:
+            </span>
+            <button
+              type="button"
+              aria-pressed={fleetUpgradeFilter === 'all'}
+              title="Show all elements regardless of rig upgrade level"
+              onClick={() => onSelectUpgradeFilter('all')}
+              className={`px-2 py-1 border-2 border-[#182028] font-pixel text-[7px] cursor-pointer ${
+                fleetUpgradeFilter === 'all'
+                  ? 'bg-[#2968b8] text-white'
+                  : 'bg-[#f8f7ee] text-[#182028]'
+              }`}
+            >
+              ALL ({upgradeFilterCounts.all})
+            </button>
+            <button
+              type="button"
+              aria-pressed={fleetUpgradeFilter === 'upgradeable'}
+              title="Hide fully upgraded (green check) elements — show only elements with rigs that can still be upgraded"
+              onClick={() => onSelectUpgradeFilter('upgradeable')}
+              className={`px-2 py-1 border-2 border-[#182028] font-pixel text-[7px] cursor-pointer ${
+                fleetUpgradeFilter === 'upgradeable'
+                  ? 'bg-[#c98718] text-white'
+                  : 'bg-[#fff2c2] text-[#5a3700]'
+              }`}
+            >
+              NOT MAXED ({upgradeFilterCounts.upgradeable})
+            </button>
+            <button
+              type="button"
+              aria-pressed={fleetUpgradeFilter === 'maxed'}
+              title="Show only fully upgraded elements where every rig is at max level (green check)"
+              onClick={() => onSelectUpgradeFilter('maxed')}
+              className={`inline-flex items-center gap-1 px-2 py-1 border-2 border-[#182028] font-pixel text-[7px] cursor-pointer ${
+                fleetUpgradeFilter === 'maxed'
+                  ? 'bg-[#1c8a3b] text-white'
+                  : 'bg-[#d8f5de] text-[#0f471e]'
+              }`}
+            >
+              <GreenCheckTick className="w-2.5 h-2.5 shrink-0" title="Fully upgraded" />
+              MAXED ({upgradeFilterCounts.maxed})
+            </button>
+          </div>
+
           {state.rigs.length >= 5 && (
             <div className="flex flex-wrap gap-1">
               <button
@@ -358,6 +416,26 @@ export function ProductionLedger({
               })}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Empty Filter State */}
+      {state.rigs.length > 0 && elementGroups.length === 0 && (
+        <div className="retro-box p-4 text-center space-y-2.5">
+          <div className="text-base text-[#3a4a5a] leading-snug">
+            {fleetUpgradeFilter === 'maxed'
+              ? 'No elements in this sector have all rigs fully upgraded yet.'
+              : fleetUpgradeFilter === 'upgradeable'
+              ? 'All elements in this sector already have fully upgraded rigs!'
+              : 'No elements match the active filters.'}
+          </div>
+          <button
+            type="button"
+            onClick={() => onSelectUpgradeFilter('all')}
+            className="retro-btn retro-btn-cream px-3 py-1.5 text-[8px]"
+          >
+            SHOW ALL ELEMENTS
+          </button>
         </div>
       )}
 
