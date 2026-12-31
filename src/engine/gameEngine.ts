@@ -480,6 +480,28 @@ export function getCombinedMiningRatePerMin(state: GameState, symbol: string): n
   return total;
 }
 
+/**
+ * Live auto-sell profit rate ($/min) for a single rig.
+ * Returns 0 if auto-sell is off, the rig is still stocking up toward its threshold, or an Accelerator is overheated.
+ */
+export function getRigAutoSellProfitPerMin(state: GameState, rig: OwnedRig): number {
+  if (!rig.autoSell) return 0;
+  if (isAcceleratorSite(rig.siteId) && state.acceleratorOverheated) return 0;
+  const threshold = getRigAutoSellThreshold(rig);
+  const ownedStock = state.inventory[rig.targetSymbol] ?? 0;
+  if (threshold > 0 && ownedStock < threshold) return 0;
+  const activeMods = getRigActiveModules(rig);
+  const ratePerMin = getElementMiningRatePerMin(
+    state,
+    rig.siteId,
+    rig.level,
+    rig.targetSymbol,
+    activeMods
+  );
+  const unitPrice = getElementMarketPrice(state, rig.targetSymbol);
+  return ratePerMin * unitPrice * getRigModulesAutoSellMultiplier(activeMods);
+}
+
 export function recordElementHistorySnapshot(
   state: GameState,
   now: number,

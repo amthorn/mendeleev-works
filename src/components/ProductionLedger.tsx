@@ -8,6 +8,7 @@ import {
   getElementMarketPrice,
   getElementMiningRatePerMin,
   getRigActiveModules,
+  getRigAutoSellProfitPerMin,
   getRigAutoSellThreshold,
   getRigBoostCost,
   getRigCycleSec,
@@ -42,7 +43,7 @@ import {
 
 const AUTO_SELL_PRESETS = [0, 10, 25, 50, 100, 200, 300];
 
-export type RigSortKey = 'progression' | 'atomic' | 'alpha' | 'speed' | 'stock' | 'mw';
+export type RigSortKey = 'progression' | 'atomic' | 'alpha' | 'speed' | 'profit' | 'stock' | 'mw';
 export type RigSortDir = 'asc' | 'desc';
 
 const SORT_OPTIONS: { key: RigSortKey; label: string; title: string }[] = [
@@ -50,6 +51,7 @@ const SORT_OPTIONS: { key: RigSortKey; label: string; title: string }[] = [
   { key: 'atomic', label: 'ATOMIC #', title: 'Order by element atomic number (Z)' },
   { key: 'alpha', label: 'A-Z', title: 'Order alphabetically by element name' },
   { key: 'speed', label: 'SPEED', title: 'Order by mining rate (/m)' },
+  { key: 'profit', label: 'PROFIT', title: 'Order by live auto-sell profit rate ($/m; $0 while stocking)' },
   { key: 'stock', label: 'STOCK', title: 'Order by current element stockpile count' },
   { key: 'mw', label: 'MW', title: 'Order by power draw (MW)' },
 ];
@@ -96,6 +98,12 @@ function formatRate(perMin: number): string {
   if (perMin >= 100) return `${Math.round(perMin)}/m`;
   if (perMin >= 10) return `${perMin.toFixed(1)}/m`;
   return `${perMin.toFixed(2)}/m`;
+}
+
+function formatProfitRate(perMin: number): string {
+  if (perMin <= 0) return '$0/m';
+  if (perMin < 10) return `$${perMin.toFixed(1)}/m`;
+  return `${formatCash(Math.round(perMin))}/m`;
 }
 
 function GreenCheckTick({
@@ -364,6 +372,7 @@ export function ProductionLedger({
 
         let totalPowerMW = 0;
         let totalRatePerMin = 0;
+        let totalProfitPerMin = 0;
         let totalUnlockedSlots = 0;
         let totalEquippedSlots = 0;
         let activeAutoSellCount = 0;
@@ -395,6 +404,7 @@ export function ProductionLedger({
           }
           totalPowerMW += pMW;
           totalRatePerMin += rRate;
+          totalProfitPerMin += getRigAutoSellProfitPerMin(state, rig);
 
           if (rig.level < site.maxLevel) {
             allRigsMaxed = false;
@@ -515,8 +525,19 @@ export function ProductionLedger({
                       </span>
                     )}
                   </div>
-                  <span className="font-bold text-base sm:text-lg text-[#2968b8] leading-none shrink-0">
-                    {formatRate(totalRatePerMin)}
+                  <span
+                    title={`Mining rate: ${formatRate(totalRatePerMin)} • Auto-sell profit: ${formatProfitRate(totalProfitPerMin)}`}
+                    className={`font-bold text-base sm:text-lg leading-none shrink-0 ${
+                      sortKey === 'profit'
+                        ? totalProfitPerMin > 0
+                          ? 'text-[#99610b]'
+                          : 'text-[#7a8a9a]'
+                        : 'text-[#2968b8]'
+                    }`}
+                  >
+                    {sortKey === 'profit'
+                      ? formatProfitRate(totalProfitPerMin)
+                      : formatRate(totalRatePerMin)}
                   </span>
                 </div>
 

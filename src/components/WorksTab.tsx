@@ -16,6 +16,7 @@ import {
   getObtainableElements,
   getPowerEfficiency,
   getRigActiveModules,
+  getRigAutoSellProfitPerMin,
   getRigCycleSecForElement,
   getRigHeatGenForLevel,
   getRigPowerMW,
@@ -55,6 +56,7 @@ const DEFAULT_SORT_DIR_BY_KEY: Record<RigSortKey, RigSortDir> = {
   atomic: 'asc',
   alpha: 'asc',
   speed: 'desc',
+  profit: 'desc',
   stock: 'desc',
   mw: 'desc',
 };
@@ -149,7 +151,15 @@ export function WorksTab({
       const raw = localStorage.getItem(RIG_SORT_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as { key?: unknown; dir?: unknown };
-        const validKeys: RigSortKey[] = ['progression', 'atomic', 'alpha', 'speed', 'stock', 'mw'];
+        const validKeys: RigSortKey[] = [
+          'progression',
+          'atomic',
+          'alpha',
+          'speed',
+          'profit',
+          'stock',
+          'mw',
+        ];
         const key = validKeys.includes(parsed.key as RigSortKey)
           ? (parsed.key as RigSortKey)
           : 'progression';
@@ -384,7 +394,14 @@ export function WorksTab({
 
   const elementGroupsMap = new Map<
     string,
-    { el: ElementDef; site: SiteDef; rigs: OwnedRig[]; totalRate: number; totalMW: number }
+    {
+      el: ElementDef;
+      site: SiteDef;
+      rigs: OwnedRig[];
+      totalRate: number;
+      totalProfit: number;
+      totalMW: number;
+    }
   >();
   for (const rig of visibleFleetRigs) {
     const el = ELEMENT_BY_SYMBOL[rig.targetSymbol];
@@ -392,7 +409,7 @@ export function WorksTab({
     if (!el || !site) continue;
     let grp = elementGroupsMap.get(el.symbol);
     if (!grp) {
-      grp = { el, site, rigs: [], totalRate: 0, totalMW: 0 };
+      grp = { el, site, rigs: [], totalRate: 0, totalProfit: 0, totalMW: 0 };
       elementGroupsMap.set(el.symbol, grp);
     }
     grp.rigs.push(rig);
@@ -403,6 +420,7 @@ export function WorksTab({
       rig.targetSymbol,
       getRigActiveModules(rig)
     );
+    grp.totalProfit += getRigAutoSellProfitPerMin(state, rig);
     grp.totalMW += getRigPowerMW(state, rig);
   }
 
@@ -428,6 +446,10 @@ export function WorksTab({
             getRigActiveModules(b)
           );
           if (Math.abs(rateA - rateB) > 1e-6) return (rateA - rateB) * dirMult;
+        } else if (rigSort.key === 'profit') {
+          const profA = getRigAutoSellProfitPerMin(state, a);
+          const profB = getRigAutoSellProfitPerMin(state, b);
+          if (Math.abs(profA - profB) > 1e-6) return (profA - profB) * dirMult;
         } else if (rigSort.key === 'mw') {
           const mwA = getRigPowerMW(state, a);
           const mwB = getRigPowerMW(state, b);
@@ -440,6 +462,7 @@ export function WorksTab({
         site: g.site,
         rigs: sortedRigs,
         totalRate: g.totalRate,
+        totalProfit: g.totalProfit,
         totalMW: g.totalMW,
       };
     })
@@ -460,6 +483,9 @@ export function WorksTab({
           break;
         case 'speed':
           cmp = a.totalRate - b.totalRate;
+          break;
+        case 'profit':
+          cmp = a.totalProfit - b.totalProfit;
           break;
         case 'stock':
           cmp = (state.inventory[a.el.symbol] ?? 0) - (state.inventory[b.el.symbol] ?? 0);
