@@ -778,6 +778,10 @@ export function generateContract(
 export const DEFAULT_NEW_RIG_AUTO_SELL = true;
 export const DEFAULT_NEW_RIG_AUTO_SELL_THRESHOLD = 100;
 
+export function generateRunId(): string {
+  return `r_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
 export function createInitialState(now = Date.now()): GameState {
   const starterCuRig: OwnedRig = {
     id: 'rig_surface_quarry_1',
@@ -809,6 +813,7 @@ export function createInitialState(now = Date.now()): GameState {
 
   const base: GameState = {
     version: SAVE_VERSION,
+    runId: generateRunId(),
     cash: 50,
     inventory: {},
     compounds: {},
@@ -2104,6 +2109,10 @@ export function parseAndValidateSave(raw: string): GameState | null {
     const hydrated: GameState = {
       ...fresh,
       version: SAVE_VERSION,
+      runId:
+        typeof parsed.runId === 'string' && parsed.runId.trim().length > 0
+          ? parsed.runId.slice(0, 64)
+          : fresh.runId,
       cash: Math.max(0, Math.floor(parsed.cash)),
       inventory: validInventory,
       compounds: validCompounds,

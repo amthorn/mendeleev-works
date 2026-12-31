@@ -5,10 +5,16 @@ import {
   getAcceleratorCoolingPerSec,
   getAcceleratorHeatGenPerSec,
   getMaxPowerMW,
+  getRigActiveModules,
+  getRigAutoSellProfitPerMin,
+  getRigAutoSellThreshold,
   getRigLevelHeatFactor,
   getRigLevelPowerFactor,
+  getRigModuleSlotCount,
+  getRigModulesBonusPowerMW,
   getUsedPowerMW,
   isAcceleratorSite,
+  isAcceleratorThermalSweetSpot,
 } from '../engine/gameEngine';
 import type { CompoundId, GameState, LandmarkId, SiteId, UpgradeId } from '../types/game';
 import { formatCash, formatCount, formatDuration } from './format';
@@ -30,14 +36,22 @@ export interface PlayerHistoryEntry {
 export interface GameSnapshot {
   discovered: number;
   cash: number;
+  totalCashEarned: number;
+  autoSellCashPerMin: number;
+  autoSellingRigs: number;
+  stockingRigs: number;
   rigs: number;
+  equippedModules: number;
+  totalModuleSlots: number;
   usedMW: number;
   maxMW: number;
+  batteryBonusMW: number;
   powerOverload: boolean;
   acceleratorHeat: number;
   heatGen: number;
   heatCool: number;
   overheated: boolean;
+  inSweetSpot: boolean;
   landmarks: number;
   reputation: number;
   contractsCompleted: number;
@@ -47,6 +61,7 @@ export interface GameSnapshot {
 
 interface QueuedTelemetryEvent {
   ts: string;
+  runId?: string;
   severity: LogSeverity;
   logType: LogType;
   event: string;
@@ -410,17 +425,48 @@ function formatPlayerHistoryEntry(
 export function buildGameSnapshot(state: GameState): GameSnapshot {
   const usedMW = getUsedPowerMW(state);
   const maxMW = getMaxPowerMW(state);
+  let autoSellCashPerMin = 0;
+  let autoSellingRigs = 0;
+  let stockingRigs = 0;
+  let equippedModules = 0;
+  let totalModuleSlots = 0;
+
+  for (const rig of state.rigs) {
+    const activeMods = getRigActiveModules(rig);
+    equippedModules += activeMods.length;
+    totalModuleSlots += getRigModuleSlotCount(rig.level);
+    const profit = getRigAutoSellProfitPerMin(state, rig);
+    if (profit > 0) {
+      autoSellCashPerMin += profit;
+      autoSellingRigs += 1;
+    } else if (rig.autoSell) {
+      const thresh = getRigAutoSellThreshold(rig);
+      const stock = state.inventory[rig.targetSymbol] ?? 0;
+      if (thresh > 0 && stock < thresh) {
+        stockingRigs += 1;
+      }
+    }
+  }
+
   return {
     discovered: state.discovered.length,
     cash: Math.round(state.cash),
+    totalCashEarned: Math.round(state.stats.totalCashEarned),
+    autoSellCashPerMin: Math.round(autoSellCashPerMin),
+    autoSellingRigs,
+    stockingRigs,
     rigs: state.rigs.length,
+    equippedModules,
+    totalModuleSlots,
     usedMW,
     maxMW,
+    batteryBonusMW: getRigModulesBonusPowerMW(state),
     powerOverload: usedMW > maxMW,
     acceleratorHeat: Math.round(state.acceleratorHeat),
     heatGen: Number(getAcceleratorHeatGenPerSec(state).toFixed(1)),
     heatCool: Number(getAcceleratorCoolingPerSec(state).toFixed(1)),
     overheated: Boolean(state.acceleratorOverheated),
+    inSweetSpot: isAcceleratorThermalSweetSpot(state),
     landmarks: state.landmarks?.length ?? 0,
     reputation: state.stats.reputation,
     contractsCompleted: state.stats.contractsCompleted,
@@ -449,9 +495,11 @@ class TelemetryClient {
     const viewport =
       typeof window !== 'undefined' ? `${window.innerWidth}x${window.innerHeight}` : undefined;
     const buildHash = typeof __BUILD_HASH__ !== 'undefined' ? __BUILD_HASH__ : 'dev';
+    const runId = this.getStateRef?.()?.runId;
     return {
       clientId: this.clientId,
       sessionId: this.sessionId,
+      ...(runId ? { runId } : {}),
       buildHash,
       viewport,
       standalone,
@@ -582,9 +630,11 @@ class TelemetryClient {
     details?: Record<string, unknown>;
     state?: GameState;
   }) {
-    const snap = opts.state ? buildGameSnapshot(opts.state) : undefined;
+    const effectiveState = opts.state ?? this.getStateRef?.() ?? undefined;
+    const snap = effectiveState ? buildGameSnapshot(effectiveState) : undefined;
     const item: QueuedTelemetryEvent = {
       ts: new Date().toISOString(),
+      ...(effectiveState?.runId ? { runId: effectiveState.runId } : {}),
       severity: opts.severity,
       logType: opts.logType,
       event: opts.event,

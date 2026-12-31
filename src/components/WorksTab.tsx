@@ -127,9 +127,61 @@ export function WorksTab({
 
   const handleSwitchShopSection = (nextSection: 'rigs' | 'utilities') => {
     if (nextSection === shopSection) return;
+    telemetry.logUserAction(
+      'shop_section_switch',
+      { from: shopSection, to: nextSection },
+      state
+    );
     shopSubScrollRef.current[shopSection] = window.scrollY;
     pendingShopSubScrollRef.current = shopSubScrollRef.current[nextSection] ?? 0;
     setShopSection(nextSection);
+  };
+
+  const handleSelectShopFilter = (nextFilter: 'all' | 'affordable' | SectorId) => {
+    if (nextFilter !== shopFilter) {
+      telemetry.logUserAction(
+        'shop_filter_change',
+        { from: shopFilter, to: nextFilter },
+        state
+      );
+    }
+    setShopFilter(nextFilter);
+    onClearShopFocus();
+  };
+
+  const handleToggleFullyMinedSection = () => {
+    setShowFullyMinedShopRigs((prev) => {
+      const next = !prev;
+      telemetry.logUserAction(
+        'toggle_shop_section',
+        { section: 'fully_mined', open: next },
+        state
+      );
+      return next;
+    });
+  };
+
+  const handleToggleLockedSection = () => {
+    setShowLockedShopRigs((prev) => {
+      const next = !prev;
+      telemetry.logUserAction(
+        'toggle_shop_section',
+        { section: 'future_rigs', open: next },
+        state
+      );
+      return next;
+    });
+  };
+
+  const handleSelectFleetSectorFilter = (nextSector: 'all' | SectorId) => {
+    if (nextSector !== fleetSectorFilter) {
+      telemetry.logUserAction(
+        'fleet_sector_filter',
+        { from: fleetSectorFilter, to: nextSector },
+        state
+      );
+    }
+    setFleetSectorFilter(nextSector);
   };
 
   useLayoutEffect(() => {
@@ -226,6 +278,7 @@ export function WorksTab({
   const toggleRigUpgradeOpen = (rigId: string) => {
     setOpenUpgradeRigs((prev) => {
       const nextOpen = !prev[rigId];
+      telemetry.logUserAction('toggle_rig_upgrade', { rigId, open: nextOpen }, state);
       if (nextOpen) {
         setOpenConfigRigs((c) => (c[rigId] ? { ...c, [rigId]: false } : c));
       }
@@ -500,6 +553,11 @@ export function WorksTab({
     .map(({ el, site, rigs }) => ({ el, site, rigs }));
 
   const setAllVisibleElementsExpanded = (expanded: boolean) => {
+    telemetry.logUserAction(
+      'toggle_all_elements_ledger',
+      { expanded, count: elementGroups.length },
+      state
+    );
     setExpandedElements((prev) => {
       const next = { ...prev };
       for (const g of elementGroups) {
@@ -681,7 +739,7 @@ export function WorksTab({
             elementGroups={elementGroups}
             visibleRigCount={visibleFleetRigs.length}
             fleetSectorFilter={fleetSectorFilter}
-            onSelectSectorFilter={setFleetSectorFilter}
+            onSelectSectorFilter={handleSelectFleetSectorFilter}
             sortKey={rigSort.key}
             sortDir={rigSort.dir}
             onSelectSortKey={handleSelectSortKey}
@@ -760,10 +818,7 @@ export function WorksTab({
               {/* Sector Filter Pills */}
               <div className="flex flex-wrap gap-1.5">
                 <button
-                  onClick={() => {
-                    setShopFilter('all');
-                    onClearShopFocus();
-                  }}
+                  onClick={() => handleSelectShopFilter('all')}
                   className={`px-2 py-1 border-2 border-[#182028] font-pixel text-[7px] cursor-pointer ${
                     shopFilter === 'all' ? 'bg-[#2968b8] text-white' : 'bg-[#f8f7ee] text-[#182028]'
                   }`}
@@ -771,10 +826,7 @@ export function WorksTab({
                   ALL ({SITES.length})
                 </button>
                 <button
-                  onClick={() => {
-                    setShopFilter('affordable');
-                    onClearShopFocus();
-                  }}
+                  onClick={() => handleSelectShopFilter('affordable')}
                   className={`px-2 py-1 border-2 border-[#182028] font-pixel text-[7px] cursor-pointer ${
                     shopFilter === 'affordable'
                       ? 'bg-[#1c8a3b] text-white'
@@ -788,10 +840,7 @@ export function WorksTab({
                   return (
                     <button
                       key={sec.id}
-                      onClick={() => {
-                        setShopFilter(sec.id);
-                        onClearShopFocus();
-                      }}
+                      onClick={() => handleSelectShopFilter(sec.id)}
                       style={{
                         backgroundColor: active ? sec.color : '#f8f7ee',
                         color: active ? '#ffffff' : '#182028',
@@ -1006,13 +1055,13 @@ export function WorksTab({
                     {fullyMinedShopSites.length > 0 && (
                       <div className="space-y-3">
                         <div
-                          onClick={() => setShowFullyMinedShopRigs((prev) => !prev)}
+                          onClick={handleToggleFullyMinedSection}
                           role="button"
                           tabIndex={0}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter' || e.key === ' ') {
                               e.preventDefault();
-                              setShowFullyMinedShopRigs((prev) => !prev);
+                              handleToggleFullyMinedSection();
                             }
                           }}
                           className="retro-box bg-[#dff4e3] p-3 flex flex-wrap items-center justify-between gap-2 cursor-pointer"
@@ -1029,7 +1078,7 @@ export function WorksTab({
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              setShowFullyMinedShopRigs((prev) => !prev);
+                              handleToggleFullyMinedSection();
                             }}
                             className="retro-btn retro-btn-cream px-2.5 py-1.5 text-[8px] shrink-0"
                           >
@@ -1057,13 +1106,13 @@ export function WorksTab({
                     {lockedShopSites.length > 0 && (
                       <div className="space-y-3 pt-1">
                         <div
-                          onClick={() => setShowLockedShopRigs((prev) => !prev)}
+                          onClick={handleToggleLockedSection}
                           role="button"
                           tabIndex={0}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter' || e.key === ' ') {
                               e.preventDefault();
-                              setShowLockedShopRigs((prev) => !prev);
+                              handleToggleLockedSection();
                             }
                           }}
                           className="retro-box bg-[#e7e5d6] p-3 flex flex-wrap items-center justify-between gap-2 cursor-pointer"
@@ -1080,7 +1129,7 @@ export function WorksTab({
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              setShowLockedShopRigs((prev) => !prev);
+                              handleToggleLockedSection();
                             }}
                             className="retro-btn retro-btn-cream px-2.5 py-1.5 text-[8px] shrink-0"
                           >
