@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mendeleev-works-v65';
+const CACHE_NAME = 'mendeleev-works-v66';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -16,6 +16,10 @@ const APP_SHELL = [
   '/sprites/landmarks-sheet.png?v=px5',
   '/sprites/skyline-base.png?v=px5',
   '/sprites/skyline-layers.png?v=px5',
+  '/sprites/megaproject-icons.png?v=px1',
+  '/sprites/skyline-megaprojects.png?v=px1',
+  '/sprites/period8-sheet.png?v=px1',
+  '/sprites/trophies-sheet.png?v=px1',
 ];
 
 self.addEventListener('install', (event) => {

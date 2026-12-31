@@ -1,4 +1,12 @@
-import { ELEMENTS, ELEMENT_BY_SYMBOL, ELEMENTS_BY_SITE } from '../data/elements';
+import { ELEMENTS, ELEMENT_BY_SYMBOL, ELEMENTS_BY_SITE, TOTAL_ELEMENTS } from '../data/elements';
+import {
+  MEGA_PROJECTS,
+  MEGA_PROJECT_BY_ID,
+  PERIOD8_BY_SYMBOL,
+  PERIOD8_ELEMENTS,
+  TROPHIES,
+  TROPHY_BY_ID,
+} from '../data/endgameConfig';
 import {
   COMPOUNDS,
   COMPOUND_BY_ID,
@@ -23,11 +31,14 @@ import type {
   GameState,
   LandmarkId,
   MarketEntry,
+  MegaProjectId,
   MunicipalContract,
   OfflineReport,
   OwnedRig,
+  Period8Symbol,
   ResourceCost,
   SiteId,
+  TrophyId,
   UpgradeId,
 } from '../types/game';
 
@@ -45,7 +56,32 @@ const LEGACY_SITE_MAP: Record<string, SiteId> = {
   accelerator: 'isotope_breeder',
 };
 
-/* ==================== LANDMARK & MODULE PERK HELPERS ==================== */
+/* ==================== LANDMARK, MEGA-PROJECT, PERIOD 8 & MODULE PERK HELPERS ==================== */
+
+export function isEndgameUnlocked(state: GameState): boolean {
+  return state.discovered.length >= TOTAL_ELEMENTS;
+}
+
+export function getMegaProjectStage(state: GameState, id: MegaProjectId): number {
+  const raw = state.megaProjects?.[id] ?? 0;
+  const maxStage = MEGA_PROJECT_BY_ID[id]?.stages.length ?? 4;
+  return Math.max(0, Math.min(maxStage, Math.floor(raw)));
+}
+
+export function getTotalMegaProjectStages(state: GameState): number {
+  return MEGA_PROJECTS.reduce((sum, p) => sum + getMegaProjectStage(state, p.id), 0);
+}
+
+export function getPeriod8DiscoveredCount(state: GameState): number {
+  return Array.isArray(state.period8Discovered) ? state.period8Discovered.length : 0;
+}
+
+/**
+ * Each unique Period 8 element discovered grants +5% Global Speed and +5% Market/Auto-Sell Cash (up to +40% at 8/8).
+ */
+export function getPeriod8ResonanceBonus(state: GameState): number {
+  return getPeriod8DiscoveredCount(state) * 0.05;
+}
 
 export function hasLandmark(state: GameState, id: LandmarkId): boolean {
   return Array.isArray(state.landmarks) && state.landmarks.includes(id);
@@ -54,7 +90,8 @@ export function hasLandmark(state: GameState, id: LandmarkId): boolean {
 export function getLandmarkBonusPowerMW(state: GameState): number {
   return (
     (hasLandmark(state, 'battery_bank') ? 250 : 0) +
-    (hasLandmark(state, 'tokamak_dome') ? 600 : 0)
+    (hasLandmark(state, 'tokamak_dome') ? 600 : 0) +
+    getMegaProjectStage(state, 'fusion_ring') * 400
   );
 }
 
@@ -62,7 +99,9 @@ export function getLandmarkGlobalSpeedMultiplier(state: GameState): number {
   return (
     1 +
     (hasLandmark(state, 'water_tower') ? 0.1 : 0) +
-    (hasLandmark(state, 'tokamak_dome') ? 0.25 : 0)
+    (hasLandmark(state, 'tokamak_dome') ? 0.25 : 0) +
+    getMegaProjectStage(state, 'orbital_elevator') * 0.1 +
+    getPeriod8ResonanceBonus(state)
   );
 }
 
@@ -84,7 +123,8 @@ export function getAcceleratorCoolingPerSec(state: GameState): number {
   return (
     (state.upgrades.cryo ?? 0) * 2.4 +
     (state.upgrades.liquid_helium_chiller ?? 0) * 4.5 +
-    (state.upgrades.magnetic_heat_sink ?? 0) * 8.0
+    (state.upgrades.magnetic_heat_sink ?? 0) * 8.0 +
+    getMegaProjectStage(state, 'fusion_ring') * 8.0
   );
 }
 
@@ -369,7 +409,9 @@ export function getPowerEfficiency(state: GameState): number {
 
 export function getCashYieldMultiplier(state: GameState): number {
   const base = 1 + state.upgrades.transmission * 0.15;
-  const landmarkMult = hasLandmark(state, 'neon_district') ? 1.15 : 1;
+  const landmarkMult =
+    (hasLandmark(state, 'neon_district') ? 1.15 : 1) *
+    (1 + getMegaProjectStage(state, 'grand_museum') * 0.15 + getPeriod8ResonanceBonus(state));
   return base * landmarkMult;
 }
 
@@ -818,6 +860,10 @@ export function createInitialState(now = Date.now()): GameState {
     inventory: {},
     compounds: {},
     landmarks: [],
+    megaProjects: {},
+    period8Inventory: {},
+    period8Discovered: [],
+    trophies: [],
     discovered: [],
     completionCelebrated: false,
     rigs: [starterCuRig, starterFeRig],
@@ -847,6 +893,8 @@ export function createInitialState(now = Date.now()): GameState {
       totalHarvests: 0,
       contractsCompleted: 0,
       compoundsCrafted: 0,
+      compoundsCraftedById: {},
+      peakAutoSellCashPerMin: 0,
       playTimeSec: 0,
       reputation: 0,
       lastOfflineSummary: null,
@@ -1449,6 +1497,10 @@ export function craftCompound(
       stats: {
         ...paid.stats,
         compoundsCrafted: (paid.stats.compoundsCrafted ?? 0) + crafted,
+        compoundsCraftedById: {
+          ...(paid.stats.compoundsCraftedById ?? {}),
+          [compoundId]: (paid.stats.compoundsCraftedById?.[compoundId] ?? 0) + crafted,
+        },
       },
     },
     crafted,
@@ -1547,6 +1599,376 @@ export function buildLandmark(
       },
     },
     repEarned: def.reputationReward,
+  };
+}
+
+export function buildMegaProjectStage(
+  state: GameState,
+  projectId: MegaProjectId
+): { nextState: GameState; newStage: number; repEarned: number; stageName: string } | null {
+  if (!isEndgameUnlocked(state)) return null;
+  const def = MEGA_PROJECT_BY_ID[projectId];
+  if (!def) return null;
+  const currentStage = getMegaProjectStage(state, projectId);
+  if (currentStage >= def.stages.length) return null;
+  const nextStageDef = def.stages[currentStage];
+  if (!nextStageDef || !canAffordCost(state, nextStageDef.cost)) return null;
+
+  const paid = deductCost(state, nextStageDef.cost);
+  const newStage = currentStage + 1;
+  return {
+    nextState: {
+      ...paid,
+      megaProjects: {
+        ...(paid.megaProjects ?? {}),
+        [projectId]: newStage,
+      },
+      stats: {
+        ...paid.stats,
+        reputation: paid.stats.reputation + nextStageDef.reputationReward,
+      },
+    },
+    newStage,
+    repEarned: nextStageDef.reputationReward,
+    stageName: nextStageDef.name,
+  };
+}
+
+export function canSynthesizePeriod8(
+  state: GameState,
+  symbol: Period8Symbol
+): { ok: boolean; reason?: string } {
+  if (!isEndgameUnlocked(state)) {
+    return { ok: false, reason: 'Collect all 118 elements first' };
+  }
+  const def = PERIOD8_BY_SYMBOL[symbol];
+  if (!def) return { ok: false, reason: 'Unknown Period 8 element' };
+  if (state.acceleratorOverheated) {
+    return { ok: false, reason: 'Cyclotron overheated — vent core first' };
+  }
+  if (!canAffordCost(state, def.cost)) {
+    return { ok: false, reason: 'Gather required elements, compounds, cash & MW' };
+  }
+  if (def.period8Precursors) {
+    for (const [preSym, req] of Object.entries(def.period8Precursors)) {
+      if (req && (state.period8Inventory?.[preSym as Period8Symbol] ?? 0) < req) {
+        return { ok: false, reason: `Requires ${req} ${preSym} synthesized first` };
+      }
+    }
+  }
+  return { ok: true };
+}
+
+export function synthesizePeriod8Element(
+  state: GameState,
+  symbol: Period8Symbol
+): {
+  nextState: GameState;
+  isNew: boolean;
+  repEarned: number;
+  triggeredOverheat: boolean;
+} | null {
+  const check = canSynthesizePeriod8(state, symbol);
+  if (!check.ok) return null;
+  const def = PERIOD8_BY_SYMBOL[symbol];
+  if (!def) return null;
+
+  const paid = deductCost(state, def.cost);
+  const nextP8Inv: Partial<Record<Period8Symbol, number>> = {
+    ...(paid.period8Inventory ?? {}),
+  };
+  if (def.period8Precursors) {
+    for (const [preSym, req] of Object.entries(def.period8Precursors)) {
+      if (!req) continue;
+      const key = preSym as Period8Symbol;
+      nextP8Inv[key] = Math.max(0, (nextP8Inv[key] ?? 0) - req);
+    }
+  }
+  nextP8Inv[symbol] = (nextP8Inv[symbol] ?? 0) + 1;
+
+  const existingDisc = Array.isArray(paid.period8Discovered) ? paid.period8Discovered : [];
+  const isNew = !existingDisc.includes(symbol);
+  const nextDisc = isNew ? [...existingDisc, symbol] : existingDisc;
+  const repEarned = isNew ? def.reputationReward : 50;
+
+  const nextHeat = Math.min(100, Number((paid.acceleratorHeat + def.heatPulse).toFixed(1)));
+  const triggeredOverheat = nextHeat >= 100;
+
+  return {
+    nextState: {
+      ...paid,
+      period8Inventory: nextP8Inv,
+      period8Discovered: nextDisc,
+      acceleratorHeat: nextHeat,
+      acceleratorOverheated: paid.acceleratorOverheated || triggeredOverheat,
+      stats: {
+        ...paid.stats,
+        reputation: paid.stats.reputation + repEarned,
+      },
+    },
+    isNew,
+    repEarned,
+    triggeredOverheat,
+  };
+}
+
+export function getTotalAutoSellCashPerMin(state: GameState): number {
+  let total = 0;
+  for (const rig of state.rigs) {
+    total += getRigAutoSellProfitPerMin(state, rig);
+  }
+  return Math.round(total);
+}
+
+export interface TrophyProgressInfo {
+  id: TrophyId;
+  unlocked: boolean;
+  metNow: boolean;
+  current: number;
+  target: number;
+  pct: number;
+  statusText: string;
+}
+
+const ACCELERATOR_SITE_IDS: SiteId[] = [
+  'isotope_breeder',
+  'transuranic_ring',
+  'fermium_collider',
+  'transactinide_1',
+  'transactinide_2',
+  'superheavy_1',
+  'superheavy_2',
+];
+
+export function getTrophyProgress(state: GameState, id: TrophyId): TrophyProgressInfo {
+  const unlocked = Array.isArray(state.trophies) && state.trophies.includes(id);
+
+  switch (id) {
+    case 'periodic_laureate': {
+      const cur = state.discovered.length;
+      const target = TOTAL_ELEMENTS;
+      const metNow = cur >= target;
+      return {
+        id,
+        unlocked,
+        metNow,
+        current: cur,
+        target,
+        pct: unlocked ? 100 : Math.min(100, Math.round((cur / target) * 100)),
+        statusText: `${cur}/${target} Elements`,
+      };
+    }
+    case 'million_dollar_utility': {
+      const live = getTotalAutoSellCashPerMin(state);
+      const cur = Math.max(live, state.stats.peakAutoSellCashPerMin ?? 0);
+      const target = 1_000_000;
+      const metNow = cur >= target;
+      return {
+        id,
+        unlocked,
+        metNow,
+        current: cur,
+        target,
+        pct: unlocked ? 100 : Math.min(100, Math.round((cur / target) * 100)),
+        statusText: `$${Math.round(cur / 1000).toLocaleString()}k / $1,000k/m`,
+      };
+    }
+    case 'grid_titan_10gw': {
+      const cur = getMaxPowerMW(state);
+      const target = 10_000;
+      const metNow = cur >= target;
+      return {
+        id,
+        unlocked,
+        metNow,
+        current: cur,
+        target,
+        pct: unlocked ? 100 : Math.min(100, Math.round((cur / target) * 100)),
+        statusText: `${cur.toLocaleString()} / 10,000 MW`,
+      };
+    }
+    case 'thermal_equilibrium': {
+      const ownedAccelSet = new Set(
+        state.rigs.filter((r) => isAcceleratorSite(r.siteId)).map((r) => r.siteId)
+      );
+      const ownedCount = ACCELERATOR_SITE_IDS.filter((sid) => ownedAccelSet.has(sid)).length;
+      const heatGen = getAcceleratorHeatGenPerSec(state);
+      const heatCool = getAcceleratorCoolingPerSec(state);
+      const coolReady = ownedCount >= 7 && !state.acceleratorOverheated && heatCool >= heatGen && heatGen > 0;
+      const pct = unlocked
+        ? 100
+        : ownedCount < 7
+        ? Math.round((ownedCount / 7) * 75)
+        : coolReady
+        ? 100
+        : Math.min(99, 75 + Math.round((heatCool / Math.max(1, heatGen)) * 24));
+      return {
+        id,
+        unlocked,
+        metNow: coolReady,
+        current: ownedCount,
+        target: 7,
+        pct,
+        statusText:
+          ownedCount < 7
+            ? `${ownedCount}/7 Collider Types`
+            : `Cool ${heatCool.toFixed(1)}/s vs Heat ${heatGen.toFixed(1)}/s`,
+      };
+    }
+    case 'all_green_fleet': {
+      const total = state.rigs.length;
+      const maxed = state.rigs.filter(
+        (r) => r.level >= (SITE_BY_ID[r.siteId]?.maxLevel ?? 5)
+      ).length;
+      const target = Math.max(30, total);
+      const metNow = total >= 30 && maxed === total;
+      return {
+        id,
+        unlocked,
+        metNow,
+        current: maxed,
+        target,
+        pct: unlocked ? 100 : Math.min(100, Math.round((maxed / target) * 100)),
+        statusText: `${maxed}/${target} Rigs Lv.5`,
+      };
+    }
+    case 'full_foundry_rigging': {
+      let equipped = 0;
+      let totalSlots = 0;
+      for (const r of state.rigs) {
+        equipped += getRigActiveModules(r).length;
+        totalSlots += getRigModuleSlotCount(r.level);
+      }
+      const target = Math.max(30, totalSlots);
+      const metNow = totalSlots >= 30 && equipped >= totalSlots;
+      return {
+        id,
+        unlocked,
+        metNow,
+        current: equipped,
+        target,
+        pct: unlocked ? 100 : Math.min(100, Math.round((equipped / target) * 100)),
+        statusText: `${equipped}/${target} Slots Filled`,
+      };
+    }
+    case 'master_metallurgist': {
+      const equippedByComp: Partial<Record<CompoundId, number>> = {};
+      for (const r of state.rigs) {
+        for (const m of getRigActiveModules(r)) {
+          equippedByComp[m] = (equippedByComp[m] ?? 0) + 1;
+        }
+      }
+      let qualified = 0;
+      for (const c of COMPOUNDS) {
+        const effCount = Math.max(
+          state.stats.compoundsCraftedById?.[c.id] ?? 0,
+          (state.compounds?.[c.id] ?? 0) + (equippedByComp[c.id] ?? 0)
+        );
+        if (effCount >= 10) qualified += 1;
+      }
+      const target = COMPOUNDS.length;
+      const metNow = qualified >= target;
+      return {
+        id,
+        unlocked,
+        metNow,
+        current: qualified,
+        target,
+        pct: unlocked ? 100 : Math.min(100, Math.round((qualified / target) * 100)),
+        statusText: `${qualified}/${target} Compounds ≥ 10`,
+      };
+    }
+    case 'grand_capital': {
+      const cur = state.landmarks?.length ?? 0;
+      const target = 8;
+      const metNow = cur >= target;
+      return {
+        id,
+        unlocked,
+        metNow,
+        current: cur,
+        target,
+        pct: unlocked ? 100 : Math.min(100, Math.round((cur / target) * 100)),
+        statusText: `${cur}/${target} Landmarks`,
+      };
+    }
+    case 'worlds_fair_patron': {
+      const cur = getTotalMegaProjectStages(state);
+      const target = MEGA_PROJECTS.reduce((s, p) => s + p.stages.length, 0);
+      const metNow = cur >= target;
+      return {
+        id,
+        unlocked,
+        metNow,
+        current: cur,
+        target,
+        pct: unlocked ? 100 : Math.min(100, Math.round((cur / target) * 100)),
+        statusText: `${cur}/${target} Mega Stages`,
+      };
+    }
+    case 'island_of_stability': {
+      const cur = getPeriod8DiscoveredCount(state);
+      const target = PERIOD8_ELEMENTS.length;
+      const metNow = cur >= target;
+      return {
+        id,
+        unlocked,
+        metNow,
+        current: cur,
+        target,
+        pct: unlocked ? 100 : Math.min(100, Math.round((cur / target) * 100)),
+        statusText: `${cur}/${target} Period 8`,
+      };
+    }
+  }
+}
+
+export function evaluateTrophies(
+  state: GameState
+): { nextState: GameState; newlyUnlocked: TrophyId[] } {
+  const liveAutoSell = getTotalAutoSellCashPerMin(state);
+  const prevPeak = state.stats.peakAutoSellCashPerMin ?? 0;
+  const nextPeak = Math.max(prevPeak, liveAutoSell);
+
+  const existing = Array.isArray(state.trophies) ? state.trophies : [];
+  const existingSet = new Set<TrophyId>(existing);
+  const newlyUnlocked: TrophyId[] = [];
+  let bonusRep = 0;
+
+  // Evaluate with updated peakAutoSellCashPerMin
+  const probeState =
+    nextPeak > prevPeak
+      ? {
+          ...state,
+          stats: { ...state.stats, peakAutoSellCashPerMin: nextPeak },
+        }
+      : state;
+
+  for (const t of TROPHIES) {
+    if (existingSet.has(t.id)) continue;
+    const prog = getTrophyProgress(probeState, t.id);
+    if (prog.metNow) {
+      newlyUnlocked.push(t.id);
+      existingSet.add(t.id);
+      bonusRep += TROPHY_BY_ID[t.id]?.reputationReward ?? 0;
+    }
+  }
+
+  if (newlyUnlocked.length === 0 && nextPeak === prevPeak) {
+    return { nextState: state, newlyUnlocked: [] };
+  }
+
+  return {
+    nextState: {
+      ...probeState,
+      trophies: newlyUnlocked.length > 0 ? [...existing, ...newlyUnlocked] : existing,
+      stats: {
+        ...probeState.stats,
+        peakAutoSellCashPerMin: nextPeak,
+        reputation: probeState.stats.reputation + bonusRep,
+      },
+    },
+    newlyUnlocked,
   };
 }
 
@@ -2106,6 +2528,53 @@ export function parseAndValidateSave(raw: string): GameState | null {
       }
     }
 
+    const validMegaProjects: Partial<Record<MegaProjectId, number>> = {};
+    if (parsed.megaProjects && typeof parsed.megaProjects === 'object') {
+      for (const [mpId, stage] of Object.entries(
+        parsed.megaProjects as Record<string, unknown>
+      )) {
+        if (mpId in MEGA_PROJECT_BY_ID && typeof stage === 'number' && Number.isFinite(stage)) {
+          const maxStage = MEGA_PROJECT_BY_ID[mpId as MegaProjectId].stages.length;
+          const clamped = Math.max(0, Math.min(maxStage, Math.floor(stage)));
+          if (clamped > 0) validMegaProjects[mpId as MegaProjectId] = clamped;
+        }
+      }
+    }
+
+    const validPeriod8Inv: Partial<Record<Period8Symbol, number>> = {};
+    if (parsed.period8Inventory && typeof parsed.period8Inventory === 'object') {
+      for (const [sym, amt] of Object.entries(
+        parsed.period8Inventory as Record<string, unknown>
+      )) {
+        if (sym in PERIOD8_BY_SYMBOL && typeof amt === 'number' && Number.isFinite(amt) && amt > 0) {
+          validPeriod8Inv[sym as Period8Symbol] = Math.floor(amt);
+        }
+      }
+    }
+
+    const validPeriod8Disc: Period8Symbol[] = Array.isArray(parsed.period8Discovered)
+      ? Array.from(
+          new Set(
+            parsed.period8Discovered.filter(
+              (s): s is Period8Symbol => typeof s === 'string' && s in PERIOD8_BY_SYMBOL
+            )
+          )
+        )
+      : [];
+    for (const sym of Object.keys(validPeriod8Inv) as Period8Symbol[]) {
+      if (!validPeriod8Disc.includes(sym)) validPeriod8Disc.push(sym);
+    }
+
+    const validTrophies: TrophyId[] = Array.isArray(parsed.trophies)
+      ? Array.from(
+          new Set(
+            parsed.trophies.filter(
+              (id): id is TrophyId => typeof id === 'string' && id in TROPHY_BY_ID
+            )
+          )
+        )
+      : [];
+
     const hydrated: GameState = {
       ...fresh,
       version: SAVE_VERSION,
@@ -2117,6 +2586,10 @@ export function parseAndValidateSave(raw: string): GameState | null {
       inventory: validInventory,
       compounds: validCompounds,
       landmarks: validLandmarks,
+      megaProjects: validMegaProjects,
+      period8Inventory: validPeriod8Inv,
+      period8Discovered: validPeriod8Disc,
+      trophies: validTrophies,
       discovered: Array.from(new Set(validDiscovered)),
       completionCelebrated: Boolean(parsed.completionCelebrated),
       rigs: validRigs,

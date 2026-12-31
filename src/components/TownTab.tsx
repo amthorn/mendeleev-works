@@ -1,29 +1,54 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ELEMENT_BY_SYMBOL, TOTAL_ELEMENTS } from '../data/elements';
+import { ELEMENT_BY_SYMBOL } from '../data/elements';
+import {
+  MEGA_PROJECTS,
+  PERIOD8_ELEMENTS,
+  TOTAL_MEGA_PROJECT_STAGES,
+  TOTAL_PERIOD8_ELEMENTS,
+  TROPHIES,
+} from '../data/endgameConfig';
 import { COMPOUNDS, LANDMARKS } from '../data/foundryConfig';
 import { SITE_BY_ID, getRankForReputation } from '../data/gameConfig';
 import {
   canAffordCost,
+  canSynthesizePeriod8,
   getCompoundCraftCost,
   getCompoundSellPrice,
   getElementMarketPrice,
   getElementMiningRatePerMin,
   getMaxCraftableCompound,
+  getMegaProjectStage,
+  getPeriod8DiscoveredCount,
   getRigActiveModules,
   getRigModuleSlotCount,
   getRigModules,
   getRigPowerMW,
+  getTotalMegaProjectStages,
   hasLandmark,
   isAcceleratorSite,
+  isEndgameUnlocked,
 } from '../engine/gameEngine';
-import type { CompoundDef, CompoundId, GameState, LandmarkId, OwnedRig } from '../types/game';
+import type {
+  CompoundDef,
+  CompoundId,
+  GameState,
+  LandmarkId,
+  MegaProjectId,
+  OwnedRig,
+  Period8Symbol,
+} from '../types/game';
 import { formatCash, formatCount } from '../utils/format';
 import { telemetry } from '../utils/telemetry';
 import { CostPills } from './CostPills';
 import { BoltIcon, CompoundPixelIcon, LandmarkPixelIcon } from './PixelIcons';
+import { MegaProjectsPanel, Period8LabPanel, TrophyHallPanel } from './TownEndgamePanels';
+
+export type TownSectionId = 'skyline' | 'foundry' | 'period8' | 'trophies';
 
 const SKYLINE_BASE_URL = '/sprites/skyline-base.png?v=px5';
 const SKYLINE_LAYERS_URL = '/sprites/skyline-layers.png?v=px5';
+const SKYLINE_MEGAPROJECTS_URL = '/sprites/skyline-megaprojects.png?v=px1';
+const TOTAL_MP_SKYLINE_SLICES = 12; // 3 Mega-Projects x 4 stages
 
 // Render order for layered skyline panorama (bridge renders last in the riverfront foreground!)
 const SKYLINE_LAYER_ORDER: { id: LandmarkId; sliceIndex: number }[] = [
@@ -37,10 +62,16 @@ const SKYLINE_LAYER_ORDER: { id: LandmarkId; sliceIndex: number }[] = [
   { id: 'titanium_bridge', sliceIndex: 4 },
 ];
 
+const SKYLINE_MEGAPROJECT_BASE_SLICE: { id: MegaProjectId; baseSlice: number }[] = [
+  { id: 'orbital_elevator', baseSlice: 0 },
+  { id: 'grand_museum', baseSlice: 4 },
+  { id: 'fusion_ring', baseSlice: 8 },
+];
+
 interface TownTabProps {
   state: GameState;
   sectionFocus?: {
-    section: 'skyline' | 'foundry';
+    section: TownSectionId;
     compoundId?: CompoundId;
     nonce: number;
   } | null;
@@ -53,6 +84,10 @@ interface TownTabProps {
     source?: 'rig_drawer' | 'foundry_quick_equip' | 'foundry_picker'
   ) => void;
   onBuildLandmark: (landmarkId: LandmarkId) => void;
+  onBuildMegaProjectStage: (projectId: MegaProjectId) => void;
+  onSynthesizePeriod8: (symbol: Period8Symbol) => void;
+  onVentCore: () => void;
+  onInspectPeriod8: (symbol: Period8Symbol) => void;
   onInspectRequirement: (symbol: string) => void;
   onGoToRigs: () => void;
 }
@@ -64,15 +99,24 @@ export function TownTab({
   onSellCompound,
   onEquipRigModule,
   onBuildLandmark,
+  onBuildMegaProjectStage,
+  onSynthesizePeriod8,
+  onVentCore,
+  onInspectPeriod8,
   onInspectRequirement,
   onGoToRigs,
 }: TownTabProps) {
-  const [section, setSection] = useState<'skyline' | 'foundry'>(
+  const [section, setSection] = useState<TownSectionId>(
     () => sectionFocus?.section ?? 'skyline'
   );
   const [highlightCompound, setHighlightCompound] = useState<CompoundId | null>(null);
   const [openEquipCompound, setOpenEquipCompound] = useState<CompoundId | null>(null);
-  const subScrollRef = useRef<Record<'skyline' | 'foundry', number>>({ skyline: 0, foundry: 0 });
+  const subScrollRef = useRef<Record<TownSectionId, number>>({
+    skyline: 0,
+    foundry: 0,
+    period8: 0,
+    trophies: 0,
+  });
   const pendingSubScrollRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -103,7 +147,7 @@ export function TownTab({
     return () => window.clearTimeout(t);
   }, [highlightCompound]);
 
-  const handleSwitchSection = (nextSection: 'skyline' | 'foundry') => {
+  const handleSwitchSection = (nextSection: TownSectionId) => {
     if (nextSection === section) return;
     subScrollRef.current[section] = window.scrollY;
     pendingSubScrollRef.current = subScrollRef.current[nextSection] ?? 0;
@@ -124,12 +168,25 @@ export function TownTab({
 
   const builtCount = state.landmarks?.length ?? 0;
   const totalLandmarks = LANDMARKS.length;
+  const megaStagesCount = getTotalMegaProjectStages(state);
+  const period8Count = getPeriod8DiscoveredCount(state);
+  const trophiesCount = state.trophies?.length ?? 0;
   const rank = getRankForReputation(state.stats.reputation);
-  const allCollected = state.discovered.length >= TOTAL_ELEMENTS;
+  const allCollected = isEndgameUnlocked(state);
 
   const readyLandmarksCount = LANDMARKS.filter(
     (l) => !hasLandmark(state, l.id) && canAffordCost(state, l.cost)
   ).length;
+  const readyMegaCount = allCollected
+    ? MEGA_PROJECTS.filter((p) => {
+        const st = getMegaProjectStage(state, p.id);
+        return st < p.stages.length && canAffordCost(state, p.stages[st].cost);
+      }).length
+    : 0;
+  const readySkylineTotal = readyLandmarksCount + readyMegaCount;
+  const readyPeriod8Count = allCollected
+    ? PERIOD8_ELEMENTS.filter((el) => canSynthesizePeriod8(state, el.symbol).ok).length
+    : 0;
   const craftableCompoundsCount = COMPOUNDS.filter(
     (c) => getMaxCraftableCompound(state, c.id) > 0
   ).length;
@@ -208,19 +265,19 @@ export function TownTab({
 
   return (
     <div className="space-y-3 pb-4">
-      {/* Sub-Section Switcher: Town Skyline vs Foundry */}
-      <div className="grid grid-cols-2 gap-2">
+      {/* 4-Way Town Sub-Section Switcher */}
+      <div className="grid grid-cols-2 gap-1.5">
         <button
           type="button"
           onClick={() => handleSwitchSection('skyline')}
-          className={`retro-btn py-2.5 px-2 text-[8px] sm:text-[9px] ${
+          className={`retro-btn py-2 px-2 text-[8px] sm:text-[9px] ${
             section === 'skyline' ? 'retro-btn-gold' : 'retro-btn-cream'
           }`}
         >
           <span>SKYLINE ({builtCount}/{totalLandmarks})</span>
-          {readyLandmarksCount > 0 && (
+          {readySkylineTotal > 0 && (
             <span className="px-1.5 py-0.5 bg-[#2fd657] text-[#04240d] border border-[#0c4a1c] text-[7px]">
-              +{readyLandmarksCount}
+              +{readySkylineTotal}
             </span>
           )}
         </button>
@@ -228,7 +285,7 @@ export function TownTab({
         <button
           type="button"
           onClick={() => handleSwitchSection('foundry')}
-          className={`retro-btn py-2.5 px-2 text-[8px] sm:text-[9px] ${
+          className={`retro-btn py-2 px-2 text-[8px] sm:text-[9px] ${
             section === 'foundry' ? 'retro-btn-blue' : 'retro-btn-cream'
           }`}
         >
@@ -238,6 +295,33 @@ export function TownTab({
               {craftableCompoundsCount}
             </span>
           )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleSwitchSection('period8')}
+          className={`retro-btn py-2 px-2 text-[8px] sm:text-[9px] ${
+            section === 'period8' ? 'retro-btn-blue' : 'retro-btn-cream'
+          }`}
+        >
+          <span>
+            {allCollected ? `⚛ PERIOD 8 (${period8Count}/${TOTAL_PERIOD8_ELEMENTS})` : '🔒 PERIOD 8'}
+          </span>
+          {readyPeriod8Count > 0 && (
+            <span className="px-1.5 py-0.5 bg-[#ff70a6] text-white border border-[#182028] text-[7px]">
+              +{readyPeriod8Count}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleSwitchSection('trophies')}
+          className={`retro-btn py-2 px-2 text-[8px] sm:text-[9px] ${
+            section === 'trophies' ? 'retro-btn-green' : 'retro-btn-cream'
+          }`}
+        >
+          <span>🏆 TROPHIES ({trophiesCount}/{TROPHIES.length})</span>
         </button>
       </div>
 
@@ -263,7 +347,8 @@ export function TownTab({
                   </span>
                 )}
                 <span className="px-2 py-0.5 bg-[#182330] border-2 border-[#182028] text-[#ffe066] font-pixel text-[7px]">
-                  {builtCount}/{totalLandmarks} BUILT
+                  {builtCount}/{totalLandmarks}
+                  {megaStagesCount > 0 ? ` • ✦${megaStagesCount}/${TOTAL_MEGA_PROJECT_STAGES}` : ' BUILT'}
                 </span>
               </div>
             </div>
@@ -312,9 +397,44 @@ export function TownTab({
                   );
                 })}
 
+                {/* Multi-Stage World's Fair Mega-Project Overlays */}
+                {SKYLINE_MEGAPROJECT_BASE_SLICE.map(({ id, baseSlice }) => {
+                  const stage = getMegaProjectStage(state, id);
+                  if (stage <= 0) return null;
+                  const sliceIndex = baseSlice + (stage - 1);
+                  return (
+                    <div
+                      key={`mp-${id}`}
+                      className="absolute inset-0 overflow-hidden pointer-events-none"
+                      aria-hidden="true"
+                    >
+                      <img
+                        src={SKYLINE_MEGAPROJECTS_URL}
+                        alt=""
+                        draggable={false}
+                        style={{
+                          position: 'absolute',
+                          top: 0,
+                          left: 0,
+                          width: '100%',
+                          height: `${TOTAL_MP_SKYLINE_SLICES * 100}%`,
+                          maxWidth: 'none',
+                          display: 'block',
+                          imageRendering: 'pixelated',
+                          transform: `translateY(${-(sliceIndex * 100) / TOTAL_MP_SKYLINE_SLICES}%)`,
+                        }}
+                      />
+                    </div>
+                  );
+                })}
+
                 {/* Top-right skyline overlay badge */}
                 <div className="absolute top-1.5 right-1.5 px-1.5 py-0.5 bg-[#101822]/85 border border-[#506a85] font-pixel text-[6px] text-[#ffe066]">
-                  {builtCount === 0
+                  {megaStagesCount >= TOTAL_MEGA_PROJECT_STAGES
+                    ? "✦ WORLD'S FAIR METROPOLIS"
+                    : megaStagesCount > 0
+                    ? "✦ WORLD'S FAIR CAPITAL"
+                    : builtCount === 0
                     ? 'HAMLET'
                     : builtCount < 3
                     ? 'FOUNDRY TOWN'
@@ -332,7 +452,7 @@ export function TownTab({
               <div className="font-pixel text-[7px] text-[#506070] mb-1.5">
                 ACTIVE CIVIC PERKS
               </div>
-              {builtCount === 0 ? (
+              {builtCount === 0 && megaStagesCount === 0 && period8Count === 0 ? (
                 <div className="text-base text-[#506070] leading-snug">
                   Construct landmarks below to transform Mendeleev&apos;s skyline and unlock permanent town-wide bonuses!
                 </div>
@@ -346,6 +466,23 @@ export function TownTab({
                       ★ {l.perkLabel}
                     </span>
                   ))}
+                  {MEGA_PROJECTS.map((proj) => {
+                    const st = getMegaProjectStage(state, proj.id);
+                    if (st <= 0) return null;
+                    return (
+                      <span
+                        key={proj.id}
+                        className="px-2 py-0.5 bg-[#ffe066] border-2 border-[#99610b] text-[#211604] font-retro text-sm font-bold"
+                      >
+                        ✦ {proj.stages[st - 1].perkSummary}
+                      </span>
+                    );
+                  })}
+                  {period8Count > 0 && (
+                    <span className="px-2 py-0.5 bg-[#e6ccff] border-2 border-[#7b2cbf] text-[#2e1052] font-retro text-sm font-bold">
+                      ⚛ P8 Resonance: +{period8Count * 5}% Speed &amp; Cash
+                    </span>
+                  )}
                 </div>
               )}
             </div>
@@ -434,6 +571,14 @@ export function TownTab({
               );
             })}
           </div>
+
+          {/* Multi-Stage World's Fair Mega-Projects (Post-118 Skyline Wonders) */}
+          <MegaProjectsPanel
+            state={state}
+            onBuildStage={onBuildMegaProjectStage}
+            onInspectElement={onInspectRequirement}
+            onJumpToCompound={handleJumpToCompound}
+          />
         </>
       )}
 
@@ -721,6 +866,21 @@ export function TownTab({
           </div>
         </>
       )}
+
+      {/* ==================== PERIOD 8: ISLAND OF STABILITY LAB ==================== */}
+      {section === 'period8' && (
+        <Period8LabPanel
+          state={state}
+          onSynthesize={onSynthesizePeriod8}
+          onVentCore={onVentCore}
+          onInspectElement={onInspectRequirement}
+          onJumpToCompound={handleJumpToCompound}
+          onInspectPeriod8={onInspectPeriod8}
+        />
+      )}
+
+      {/* ==================== MUNICIPAL ACCREDITATION / TROPHY HALL ==================== */}
+      {section === 'trophies' && <TrophyHallPanel state={state} />}
     </div>
   );
 }

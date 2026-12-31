@@ -1,4 +1,12 @@
-import type { CompoundId, LandmarkId, SiteId, UpgradeId } from '../types/game';
+import type {
+  CompoundId,
+  LandmarkId,
+  MegaProjectId,
+  Period8Symbol,
+  SiteId,
+  TrophyId,
+  UpgradeId,
+} from '../types/game';
 import { RigArt64 } from './RigArt64';
 
 interface IconProps {
@@ -289,4 +297,150 @@ export function LandmarkPixelIcon({
   className?: string;
 }) {
   return <Sprite4x2 url={LANDMARKS_SHEET_URL} idx={LANDMARK_SPRITE_INDEX[id] ?? 0} className={className} />;
+}
+
+const MEGAPROJECT_ICONS_URL = '/sprites/megaproject-icons.png?v=px1';
+const MEGAPROJECT_ICON_INDEX: Record<MegaProjectId, number> = {
+  orbital_elevator: 0,
+  grand_museum: 1,
+  fusion_ring: 2,
+};
+
+export function MegaProjectPixelIcon({
+  id,
+  className = 'w-12 h-12',
+}: {
+  id: MegaProjectId;
+  className?: string;
+}) {
+  const idx = MEGAPROJECT_ICON_INDEX[id] ?? 0;
+  return (
+    <div
+      className={`relative overflow-hidden select-none shrink-0 ${className}`}
+      aria-hidden="true"
+    >
+      <img
+        src={MEGAPROJECT_ICONS_URL}
+        alt=""
+        draggable={false}
+        style={{
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          width: '300%',
+          height: '100%',
+          maxWidth: 'none',
+          display: 'block',
+          imageRendering: 'pixelated',
+          transform: `translateX(${-(idx * 100) / 3}%)`,
+        }}
+      />
+    </div>
+  );
+}
+
+const PERIOD8_SHEET_URL = '/sprites/period8-sheet.png?v=px1';
+const PERIOD8_SPRITE_INDEX: Record<Period8Symbol, number> = {
+  Uue: 0,
+  Ubn: 1,
+  Ubu: 2,
+  Ubb: 3,
+  Ubt: 4,
+  Ubq: 5,
+  Ubp: 6,
+  Ubh: 7,
+};
+
+export function Period8PixelIcon({
+  symbol,
+  discovered = true,
+  className = 'w-12 h-12',
+}: {
+  symbol: Period8Symbol;
+  discovered?: boolean;
+  className?: string;
+}) {
+  const idx = PERIOD8_SPRITE_INDEX[symbol] ?? 0;
+  const col = idx % 4;
+  const row = Math.floor(idx / 4);
+  return (
+    <div
+      className={`relative overflow-hidden select-none shrink-0 ${className}`}
+      aria-hidden="true"
+      style={{
+        filter: discovered ? 'none' : 'grayscale(0.95) brightness(0.45)',
+      }}
+    >
+      <img
+        src={PERIOD8_SHEET_URL}
+        alt=""
+        draggable={false}
+        style={{
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          width: '400%',
+          height: '200%',
+          maxWidth: 'none',
+          display: 'block',
+          imageRendering: 'pixelated',
+          transform: `translate(${-(col * 100) / 4}%, ${-(row * 100) / 2}%)`,
+        }}
+      />
+    </div>
+  );
+}
+
+const TROPHIES_SHEET_URL = '/sprites/trophies-sheet.png?v=px1';
+const TROPHY_SPRITE_INDEX: Record<TrophyId, number> = {
+  periodic_laureate: 0,
+  million_dollar_utility: 1,
+  grid_titan_10gw: 2,
+  thermal_equilibrium: 3,
+  all_green_fleet: 4,
+  full_foundry_rigging: 5,
+  master_metallurgist: 6,
+  grand_capital: 7,
+  worlds_fair_patron: 8,
+  island_of_stability: 9,
+};
+
+export function TrophyPixelIcon({
+  id,
+  unlocked = true,
+  className = 'w-12 h-12',
+}: {
+  id: TrophyId;
+  unlocked?: boolean;
+  className?: string;
+}) {
+  const idx = TROPHY_SPRITE_INDEX[id] ?? 0;
+  const col = idx % 5;
+  const row = Math.floor(idx / 5);
+  return (
+    <div
+      className={`relative overflow-hidden select-none shrink-0 ${className}`}
+      aria-hidden="true"
+      style={{
+        filter: unlocked ? 'none' : 'grayscale(1) brightness(0.42) contrast(1.1)',
+      }}
+    >
+      <img
+        src={TROPHIES_SHEET_URL}
+        alt=""
+        draggable={false}
+        style={{
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          width: '500%',
+          height: '200%',
+          maxWidth: 'none',
+          display: 'block',
+          imageRendering: 'pixelated',
+          transform: `translate(${-(col * 100) / 5}%, ${-(row * 100) / 2}%)`,
+        }}
+      />
+    </div>
+  );
 }
