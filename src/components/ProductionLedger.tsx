@@ -124,6 +124,85 @@ function GreenCheckTick({
   );
 }
 
+/**
+ * Minimal 3-light pixel LED strip for Foundry Gear Slots:
+ * - Solid bright green: slot taken (module equipped)
+ * - Hollow bright amber/gold frame: slot unlocked & available (empty)
+ * - Dim recessed slate: slot locked (not yet unlocked by rig level)
+ */
+function FoundrySlotLights({
+  taken,
+  available,
+  className = 'w-[29px] h-[11px] shrink-0',
+  title,
+}: {
+  taken: number;
+  available: number;
+  className?: string;
+  title?: string;
+}) {
+  const clampedTaken = Math.max(0, Math.min(3, taken));
+  const clampedAvailable = Math.max(0, Math.min(3 - clampedTaken, available));
+  const states: ('taken' | 'available' | 'locked')[] = [0, 1, 2].map((i) =>
+    i < clampedTaken
+      ? 'taken'
+      : i < clampedTaken + clampedAvailable
+      ? 'available'
+      : 'locked'
+  );
+  const label =
+    title ??
+    `Foundry slots: ${clampedTaken} taken, ${clampedAvailable} empty, ${3 - clampedTaken - clampedAvailable} locked`;
+
+  return (
+    <span className="inline-flex items-center shrink-0" title={label}>
+      <svg
+        viewBox="0 0 29 11"
+        shapeRendering="crispEdges"
+        className={className}
+        aria-label={label}
+      >
+        {/* Recessed dark metallic bezel */}
+        <rect x="0" y="0" width="29" height="11" fill="#101820" />
+        <rect x="1" y="1" width="27" height="9" fill="#1b2836" />
+
+        {states.map((st, idx) => {
+          const x = 2 + idx * 9;
+          if (st === 'taken') {
+            // Solid glowing emerald LED (installed)
+            return (
+              <g key={idx}>
+                <rect x={x} y="2" width="7" height="7" fill="#0c5220" />
+                <rect x={x + 1} y="3" width="5" height="5" fill="#34dc60" />
+                <rect x={x + 1} y="3" width="2" height="2" fill="#b8ffd0" />
+              </g>
+            );
+          }
+          if (st === 'available') {
+            // Bright hollow amber/gold socket (unlocked & empty)
+            return (
+              <g key={idx}>
+                <rect x={x} y="2" width="7" height="7" fill="#f5b822" />
+                <rect x={x} y="2" width="7" height="1" fill="#fff099" />
+                <rect x={x} y="2" width="1" height="7" fill="#fff099" />
+                <rect x={x + 2} y="4" width="3" height="3" fill="#15202c" />
+              </g>
+            );
+          }
+          // Unlit dark slate lamp (locked)
+          return (
+            <g key={idx}>
+              <rect x={x} y="2" width="7" height="7" fill="#121b24" />
+              <rect x={x + 1} y="3" width="5" height="5" fill="#2c3d4f" />
+              <rect x={x + 1} y="3" width="1" height="1" fill="#425870" />
+            </g>
+          );
+        })}
+      </svg>
+    </span>
+  );
+}
+
 export function ProductionLedger({
   state,
   elementGroups,
@@ -284,6 +363,8 @@ export function ProductionLedger({
 
         let totalPowerMW = 0;
         let totalRatePerMin = 0;
+        let totalUnlockedSlots = 0;
+        let totalEquippedSlots = 0;
         let activeAutoSellCount = 0;
         let stockingCount = 0;
         const activeThresholds: number[] = [];
@@ -295,6 +376,8 @@ export function ProductionLedger({
 
         for (const rig of rigs) {
           const rigMods = getRigActiveModules(rig);
+          totalUnlockedSlots += getRigModuleSlotCount(rig.level);
+          totalEquippedSlots += rigMods.length;
           const pMW = getRigPowerMW(state, rig);
           const rRate = getElementMiningRatePerMin(
             state,
@@ -331,6 +414,20 @@ export function ProductionLedger({
             }
           }
         }
+
+        const totalEmptySlots = Math.max(0, totalUnlockedSlots - totalEquippedSlots);
+        const shownUnlockedLights = Math.min(3, totalUnlockedSlots);
+        const takenLights =
+          totalEquippedSlots === 0
+            ? 0
+            : totalEmptySlots === 0
+            ? shownUnlockedLights
+            : Math.min(
+                shownUnlockedLights - 1,
+                Math.max(1, Math.round((totalEquippedSlots / totalUnlockedSlots) * shownUnlockedLights))
+              );
+        const availableLights = Math.max(0, shownUnlockedLights - takenLights);
+        const slotLightsTitle = `Foundry slots: ${totalEquippedSlots}/${totalUnlockedSlots} taken (${totalEmptySlots} empty)`;
 
         const leadBoostCost = getRigBoostCost(state, leadRig);
         const canBoostLead = isOverheated || state.cash >= leadBoostCost;
@@ -490,18 +587,25 @@ export function ProductionLedger({
                   )}
                 </button>
 
-                <button
-                  type="button"
-                  aria-expanded={isExpanded}
-                  aria-label={isExpanded ? `Collapse ${el.name} rigs` : `Expand ${el.name} rigs`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onToggleElementExpanded(el.symbol);
-                  }}
-                  className="px-2 py-0.5 border border-[#586a7c] bg-[#e7e5d6] text-[#182028] font-pixel text-[7px] leading-none cursor-pointer"
-                >
-                  {isExpanded ? '▲' : '▾'}
-                </button>
+                <div className="flex items-center gap-1">
+                  <FoundrySlotLights
+                    taken={takenLights}
+                    available={availableLights}
+                    title={slotLightsTitle}
+                  />
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    aria-label={isExpanded ? `Collapse ${el.name} rigs` : `Expand ${el.name} rigs`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleElementExpanded(el.symbol);
+                    }}
+                    className="px-2 py-0.5 border border-[#586a7c] bg-[#e7e5d6] text-[#182028] font-pixel text-[7px] leading-none cursor-pointer"
+                  >
+                    {isExpanded ? '▲' : '▾'}
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -591,8 +695,16 @@ export function ProductionLedger({
                             >
                               {isMax ? `✓ LV.${rig.level} MAX` : `LV.${rig.level}`}
                             </span>
-                            <span className="px-1 py-0.5 bg-[#152230] border border-[#455e78] font-pixel text-[6px] text-[#b9d4ee]">
-                              ⚙ {activeModules.length}/{slotCount}
+                            <span className="inline-flex items-center gap-1 px-1 py-0.5 bg-[#152230] border border-[#455e78] font-pixel text-[6px] text-[#b9d4ee]">
+                              <FoundrySlotLights
+                                taken={activeModules.length}
+                                available={slotCount - activeModules.length}
+                                className="w-[23px] h-[9px] shrink-0"
+                                title={`Foundry slots: ${activeModules.length}/${slotCount} taken (${slotCount - activeModules.length} empty)`}
+                              />
+                              <span>
+                                {activeModules.length}/{slotCount}
+                              </span>
                             </span>
                           </div>
                           <div className="flex flex-wrap items-center gap-x-2 text-xs text-[#a8c2dc] mt-0.5">
